@@ -33,25 +33,10 @@ same numbers on any machine.
 
 ## Status
 
-**Pre-release.** There is no PyPI package or GitHub release yet; install from
-source as shown below.
-
-* This design branch is stacked on the measurement **baseline**
-  ([PR #1](https://github.com/gencodiv/button-studio/pull/1), `release/baseline`):
-  the signed-distance gauge, the fail-closed body contract, and the
-  deterministic synthetic mannequin.
-* The runnable **dress-and-inspect working example** — garment placement,
-  clearance/contact/penetration reporting, per-region report, `.glb` export
-  with a clearance colour map, and CLI — is tracked in
-  [PR #2](https://github.com/gencodiv/button-studio/pull/2)
-  (`release/dress-and-inspect`, pending rebase onto `release/baseline` to pick
-  up the `Button Studio` package rename and profile tangent fixes).
-
-The project was previously named DrapeGauge. The install name is now
-`button-studio` and the Python import name is `button_studio`.
+The measurement library is available from `main`. It includes the synthetic mannequin, mesh validation and signed-distance measurements. The garment inspection CLI and GLB export are in [PR #2](https://github.com/gencodiv/button-studio/pull/2).
 
 <p align="center">
-  <img src="assets/button-studio-3d.png" alt="Three-panel 3D WebGL render from button_studio on release/baseline: watertight 2,306-vertex synthetic mannequin with height-band regions (hem, hip, waist, bust, neck), +12 mm normal-offset ease shell with SDF contour rings, and verified SignedDistanceField query vectors showing +162.66 mm ease at [0, 1.15, 0.30] and -116.47 mm interior penetration at [0, 0.90, 0.00]" width="840">
+  <img src="assets/button-studio-3d.png" alt="Three-panel 3D WebGL render from button_studio: watertight 2,306-vertex synthetic mannequin with height-band regions (hem, hip, waist, bust, neck), +12 mm normal-offset ease shell with SDF contour rings, and verified SignedDistanceField query vectors showing +162.66 mm ease at [0, 1.15, 0.30] and -116.47 mm interior penetration at [0, 0.90, 0.00]" width="840">
 </p>
 
 ## What this baseline provides
@@ -88,9 +73,11 @@ The **measurement instrument** and its contract:
 Requires Python ≥ 3.9 and `numpy` ≥ 1.22. CI runs the suite on Python 3.11
 and 3.12.
 
-From a checkout of this branch:
+Install from the default branch:
 
 ```bash
+git clone https://github.com/gencodiv/button-studio.git
+cd button-studio
 python -m venv .venv && . .venv/bin/activate
 pip install .
 ```
