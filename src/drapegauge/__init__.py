@@ -6,16 +6,14 @@ signed distance from a closed body surface to a garment surface (positive =
 ease, zero = contact, negative = penetration) — computed in-process with
 numpy, no GPU, no cloth solver, no fabric parameters.
 
-This module provides the measurement instrument: the signed-distance gauge
-over a closed, outward-oriented body mesh, the fail-closed body contract, and
-a deterministic synthetic mannequin. The dress-and-inspect pipeline that
-consumes these is layered on top.
-
 See ``ADR.md`` for the design rationale and the public primary sources.
 """
 
 from .body import make_mannequin
+from .garment import GarmentSpec, build_garment
+from .inspect import InspectConfig, InspectionResult, inspect
 from .mesh import Mesh, ValidationError, validate_body, validate_garment
+from .pipeline import DressInspectOutput, dress_and_inspect
 from .sdf import SignedDistanceField
 
 __version__ = "0.1.0"
@@ -26,6 +24,13 @@ __all__ = [
     "validate_body",
     "validate_garment",
     "SignedDistanceField",
+    "InspectConfig",
+    "InspectionResult",
+    "inspect",
+    "GarmentSpec",
+    "build_garment",
     "make_mannequin",
+    "dress_and_inspect",
+    "DressInspectOutput",
     "__version__",
 ]

@@ -23,3 +23,13 @@ jobs:
           pip install .[test]
       - name: Run tests
         run: pytest -q
+      - name: Run example CLI
+        run: |
+          drapegauge dress-and-inspect --out /tmp/dg-out
+          test -s /tmp/dg-out/report.json
+          test -s /tmp/dg-out/dress.glb
+      - name: Exercise a failure through the public interface
+        run: |
+          drapegauge dress-and-inspect --ease-mm -5 --out /tmp/dg-fail || code=$?
+          # A penetrating placement must fail (non-zero exit), not crash.
+          test "${code:-0}" -ne 0
