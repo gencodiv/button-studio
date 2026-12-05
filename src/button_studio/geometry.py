@@ -24,6 +24,15 @@ import numpy as np
 FLOAT64 = np.float64
 Vector3 = np.ndarray  # shape (3,)
 
+#: Machine epsilon for float64; the unit of every rounding-aware guard below.
+_FLOAT64_EPS = float(np.finfo(np.float64).eps)
+
+#: Margin multiplier applied to the float64 rounding bound of a reconstructed
+#: pierce point. A dozen rounding steps (det, u, v, t and the reconstruction
+#: ``p0 + t * direction``) each contribute ~``eps * |coordinate|``; 64 covers
+#: the chain with headroom while staying far below any genuine crossing.
+_ROUNDING_GUARD_K = 64.0
+
 
 def triangle_normal(a: Vector3, b: Vector3, c: Vector3) -> np.ndarray:
     """Return the (unnormalised) normal ``(b - a) x (c - a)``.
@@ -288,22 +297,15 @@ def tri_tri_intersect(
     return _interval_overlap(iv1[0], iv1[1], iv2[0], iv2[1])
 
 
-def segment_triangle_intersect(
+def _segment_triangle_piercing(
     p0: Vector3, p1: Vector3, a: Vector3, b: Vector3, c: Vector3
-) -> Optional[np.ndarray]:
-    """Intersection point of the closed segment ``p0 -> p1`` with triangle
-    ``abc``, or ``None``.
+) -> Optional[Tuple[np.ndarray, float, float]]:
+    """Internal piercing test, also returning ``det`` and its scale.
 
-    Möller-Trumbore with ``t`` in ``[0, 1]``. A segment parallel to the
-    triangle plane to within float64 reliability (``|det|`` at or below
-    ``1e-12`` relative to ``‖direction‖ · ‖normal‖``) has no well-defined
-    piercing point and returns ``None``; coplanar overlap is decided by the
-    area test in :func:`adjacent_tri_tri_improper`. The guard is purely
-    relative — the determinant scales as the cube of the mesh scale here
-    (the direction is the segment vector, not a unit ray), so an absolute
-    guard would silently disable the test on small meshes. Without the
-    relative guard, a near-parallel segment through a shared vertex
-    amplifies representation noise into a spurious interior hit.
+    Same contract as :func:`segment_triangle_intersect` for the piercing
+    point; additionally returns the Möller-Trumbore determinant ``det`` and
+    its scale ``‖direction‖ · ‖normal‖`` so callers can build a
+    rounding-aware tolerance conditioned on the actual transversality.
     """
     direction = p1 - p0
     edge1 = b - a
@@ -327,7 +329,57 @@ def segment_triangle_intersect(
     t = float(np.dot(edge2, qvec)) * inv_det
     if t < 0.0 or t > 1.0:
         return None
-    return p0 + t * direction
+    return (p0 + t * direction, det, scale)
+
+
+def segment_triangle_intersect(
+    p0: Vector3, p1: Vector3, a: Vector3, b: Vector3, c: Vector3
+) -> Optional[np.ndarray]:
+    """Intersection point of the closed segment ``p0 -> p1`` with triangle
+    ``abc``, or ``None``.
+
+    Möller-Trumbore with ``t`` in ``[0, 1]``. A segment parallel to the
+    triangle plane to within float64 reliability (``|det|`` at or below
+    ``1e-12`` relative to ``‖direction‖ · ‖normal‖``) has no well-defined
+    piercing point and returns ``None``; coplanar overlap is decided by the
+    area test in :func:`adjacent_tri_tri_improper`. The guard is purely
+    relative — the determinant scales as the cube of the mesh scale here
+    (the direction is the segment vector, not a unit ray), so an absolute
+    guard would silently disable the test on small meshes. Without the
+    relative guard, a near-parallel segment through a shared vertex
+    amplifies representation noise into a spurious interior hit.
+    """
+    res = _segment_triangle_piercing(p0, p1, a, b, c)
+    if res is None:
+        return None
+    return res[0]
+
+
+def _piercing_beyond_shared(
+    p0: Vector3,
+    p1: Vector3,
+    tri: Tuple[Vector3, Vector3, Vector3],
+    shared_vertex: Vector3,
+) -> bool:
+    """True iff segment ``p0 -> p1`` pierces ``tri`` beyond ``shared_vertex``.
+
+    A piercing exactly at the shared vertex is contact, not crossing, but the
+    reconstructed pierce point carries float64 rounding error proportional to
+    the coordinate magnitude and amplified by the inverse transversality
+    ``‖direction‖ · ‖normal‖ / |det|`` — for a near-tangent edge the
+    amplification can reach 1e8..1e12. The tolerance therefore follows the
+    actual conditioning of the edge instead of a fixed fraction of the
+    triangle size. A genuine crossing closer to the shared vertex than this
+    bound is indistinguishable from contact in float64 and is classified as
+    contact (documented semantics).
+    """
+    res = _segment_triangle_piercing(p0, p1, *tri)
+    if res is None:
+        return False
+    hit, det, seg_scale = res
+    coord = float(max(np.linalg.norm(p) for p in (p0, p1) + tri))
+    tol = _ROUNDING_GUARD_K * _FLOAT64_EPS * coord * max(1.0, seg_scale / abs(det))
+    return float(np.linalg.norm(hit - shared_vertex)) > tol
 
 
 def _coplanar_overlap_area(
@@ -417,7 +469,12 @@ def adjacent_tri_tri_improper(
     Numerical contract: coplanarity is decided at relative ``sin <= 1e-12``
     and segment piercings below relative ``1e-12`` transversality are treated
     as touching — below float64 reliability such configurations are
-    indistinguishable from contact at the shared simplex.
+    indistinguishable from contact at the shared simplex. The
+    distance-to-shared-vertex comparison is rounding-aware
+    (:func:`_piercing_beyond_shared`): its tolerance follows the coordinate
+    magnitude and the inverse transversality of the piercing edge, so a
+    near-tangent edge whose reconstructed pierce point sits within float64
+    noise of the shared vertex is contact, not a collision.
     """
     n1 = np.cross(b - a, c - a)
     n2 = np.cross(e - d, f - d)
@@ -429,15 +486,11 @@ def adjacent_tri_tri_improper(
         return area > 1e-12 * 0.5 * max(l1, l2)
     if n_shared >= 2:
         return False
-    scale = float(np.sqrt(max(l1, l2)))
-    tol = 1e-9 * scale
     for p0, p1 in ((a, b), (b, c), (c, a)):
-        hit = segment_triangle_intersect(p0, p1, d, e, f)
-        if hit is not None and float(np.linalg.norm(hit - shared_vertex)) > tol:
+        if _piercing_beyond_shared(p0, p1, (d, e, f), shared_vertex):
             return True
     for p0, p1 in ((d, e), (e, f), (f, d)):
-        hit = segment_triangle_intersect(p0, p1, a, b, c)
-        if hit is not None and float(np.linalg.norm(hit - shared_vertex)) > tol:
+        if _piercing_beyond_shared(p0, p1, (a, b, c), shared_vertex):
             return True
     return False
 

@@ -34,6 +34,17 @@ def test_contact_is_zero_clearance():
     assert "body_cloth_intersecting_pairs" in res.failing_gates
 
 
+def test_small_positive_ease_has_no_spurious_self_collisions():
+    # Regression: at +1 mm ease the garment's near-tangent vertex-sharing
+    # neighbours produced 7 spurious self-collisions under the fixed
+    # distance tolerance; the rounding-aware predicate keeps contact contact.
+    body = make_mannequin()
+    garment = build_garment(body, GarmentSpec(ease_mm=1.0))
+    res = inspect(body, garment)
+    assert res.garment_self_intersections == []
+    assert res.passed is True
+
+
 def test_penetration_is_negative_clearance():
     body = make_mannequin()
     garment = build_garment(body, GarmentSpec(ease_mm=-5.0))

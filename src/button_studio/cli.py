@@ -72,6 +72,11 @@ def cmd_validate_body(args: argparse.Namespace) -> int:
         return 1
     faces = np.asarray(raw_faces, dtype=np.int64)
     region_names = data.get("region_names")
+    if region_names is not None and (
+        not isinstance(region_names, list)
+        or any(not isinstance(name, str) for name in region_names)
+    ):
+        raise ValidationError("region_names must be a list of strings")
     region = None
     if "region" in data:
         labels = data["region"]
