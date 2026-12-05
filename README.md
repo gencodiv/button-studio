@@ -38,17 +38,21 @@ The **measurement instrument** and its contract:
 
 * `SignedDistanceField` — signed distance over a closed, outward-oriented body
   mesh. The magnitude is the exact point-to-triangle distance; the sign is the
-  primary outward-normal test, verified by a ray-parity fallback at ambiguous
-  points. A disagreement between the two is surfaced, never silently averaged.
-  When the primary test is inconclusive at a non-zero distance (a tangential
-  vertex/edge tie), the parity fallback decides the sign; zero is reserved for
-  genuine contact.
+  primary outward-normal test, checked against a winding-number membership
+  fallback (summed triangle solid angles) at ambiguous points. Membership is
+  authoritative for a valid closed body: at sharp vertices and tangential
+  ties the returned sign is the membership sign, and any disagreement with
+  the local normal test is flagged (`ambiguous`), never silently averaged —
+  in both the single-point and batch APIs. Zero is reserved for genuine
+  contact.
 * `validate_body` / `validate_garment` — fail-closed geometry validation:
-  non-finite, degenerate, non-manifold, open, inverted, disconnected (disjoint,
-  nested, or overlapping shells), and self-intersecting bodies are refused,
-  never "repaired". The body contract is a single connected, closed,
+  non-finite, degenerate, non-manifold (edges or vertex links), open,
+  inverted, disconnected (disjoint, nested, or overlapping shells), pinched
+  (shells touching at one vertex), and self-intersecting bodies are refused,
+  never "repaired". The body contract is a single edge-connected, closed,
   outward-oriented 2-manifold in metres; validation is scale-invariant (see
-  `ADR.md`, "Component contract" and "Scale and degeneracy contract").
+  `ADR.md`, "Component and vertex-link contract" and "Scale and degeneracy
+  contract").
 * `make_mannequin` — a deterministic synthetic dress form (a surface of
   revolution, closed and outward-oriented by construction, region-labelled by
   height band).
@@ -110,14 +114,34 @@ One convention, no silent conversions (see [`ADR.md`](ADR.md), "Units"):
 | pattern/edge length, clearance, reports | millimetres |
 | body landmark *input* | centimetres (EN 13402-3) |
 
+## Tolerances
+
+Distances are measured against the **faceted mesh**, not a smooth profile.
+The tolerances used and verified by the suite:
+
+| Comparison | Tolerance |
+| --- | --- |
+| Box queries vs closed-form `box_sdf` (incl. face/edge/corner ties and contact) | 1e-12 m |
+| Mannequin ring radii vs independent Catmull-Rom evaluation of the control table | 1e-12 m |
+| Neck SDF queries vs independent capped-profile meridian minimum (48×48 mesh) | 2 mm (ring/chord discretisation) |
+| README example vs independent profile evaluation at bust height | 0.001 mm |
+| Sphere mesh vs analytic `sphere_sdf` (128×64 mesh) | 5 mm |
+| Contact classification in pipeline reports (PR #2) | \|sdf\| ≤ 1e-9 m snapped to 0 |
+
+The core SDF returns exactly `0` only when the query point lies on the
+surface. Exact intersection tests run in float64 with no epsilon for
+non-adjacent pairs; adjacent pairs (sharing a vertex or edge) use relative
+`1e-12` coplanarity/transversality guards — below that, configurations are
+numerically indistinguishable from touching at the shared simplex.
+
 ## Guarantees vs. sampling
 
 The signed distance is a *measurement* at a query point: the magnitude is the
 exact Euclidean distance to the closest surface point, and the sign is the
-primary normal test verified by ray parity at ambiguous points. Exact
-triangle–triangle intersection — a *guarantee* over the whole surface,
-independent of any sample set — is part of the dress-and-inspect pipeline's
-acceptance gates (PR #2), not this core module.
+primary normal test checked against winding-number membership at ambiguous
+points. Exact triangle–triangle intersection — a *guarantee* over the whole
+surface, independent of any sample set — is part of the dress-and-inspect
+pipeline's acceptance gates (PR #2), not this core module.
 
 ## Tests
 
@@ -127,12 +151,16 @@ pytest -q
 
 The suite checks the gauge against analytic sphere and box bodies with
 closed-form signed distances (positive, contact, and negative cases, including
-tangential vertex/edge ties that must not collapse to zero), verifies every
-mannequin ring against an independent evaluation of the published radius
-profile, exercises the exact intersection test and BVH, and asserts fail-closed
-rejection of invalid bodies: non-finite coordinates, degenerate triangles,
-non-manifold edges, open meshes, inverted orientation, disconnected shells
-(including nested and overlapping ones), and self-intersection.
+tangential vertex/edge ties that must not collapse to zero), a fixed box
+lattice and coarse-sphere lattice in both the single-point and batch APIs,
+verifies every mannequin ring against an independent evaluation of the
+published radius profile, exercises the exact intersection test and BVH, and
+asserts fail-closed rejection of invalid bodies: non-finite coordinates,
+degenerate triangles, non-manifold edges, non-manifold vertex links (shells
+touching at a vertex), open meshes, inverted orientation, disconnected shells
+(including nested and overlapping ones), and self-intersection — including
+faces that cross beyond a shared vertex. Valid controls (mannequin, spheres,
+boxes, convex bipyramid, embedded torus, coplanar face neighbours) must pass.
 
 ## Design rationale
 

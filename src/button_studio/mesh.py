@@ -2,18 +2,19 @@
 
 A Button Studio mesh is a numpy ``float64`` vertex array ``V`` (N, 3) in metres
 plus an ``int64`` face array ``F`` (M, 3). The body must be a **single
-connected**, closed, consistently outward-oriented triangular 2-manifold
-without self-intersections; the garment is an open triangular mesh. The gauge
-never "repairs" silently: an invalid mesh is refused with a
-:class:`ValidationError` carrying the reason.
+edge-connected**, closed, consistently outward-oriented triangular 2-manifold
+without self-intersections, with a single-cycle link at every vertex (no
+pinched vertices); the garment is an open triangular mesh. The gauge never
+"repairs" silently: an invalid mesh is refused with a :class:`ValidationError`
+carrying the reason.
 
 Scale contract: coordinates are metres and validation is scale-invariant —
 there is no implicit rescaling and no absolute size bound. Degeneracy is
 exact: a triangle is degenerate if its area-normal is zero, or at or below
-``1e-30`` m², the absolute determinant guard under which the ray-parity test
-(:func:`~button_studio.geometry.ray_triangle_intersect`) can no longer see the
-triangle. Such triangles are refused at validation time rather than silently
-corrupting the sign fallback later.
+``1e-30`` m², the absolute determinant guard under which the exact
+segment/ray intersection tests can no longer see the triangle. Such triangles
+are refused at validation time rather than silently corrupting later
+measurements.
 """
 
 from __future__ import annotations
@@ -24,11 +25,17 @@ from typing import Dict, List, Optional, Tuple
 
 import numpy as np
 
-from .geometry import BVH, self_candidate_pairs, tri_tri_intersect
+from .geometry import (
+    BVH,
+    adjacent_tri_tri_improper,
+    self_candidate_pairs,
+    tri_tri_intersect,
+)
 
 #: Area-normal threshold (m²) matching the absolute ``|det| < 1e-30`` guard in
-#: the ray/triangle test. Triangles at or below it are invisible to ray parity.
-_RAY_PARITY_AREA_GUARD_M2 = 1e-30
+#: the ray/triangle and segment/triangle tests. Triangles at or below it are
+#: invisible to those exact tests.
+_INTERSECTION_AREA_GUARD_M2 = 1e-30
 
 
 class ValidationError(ValueError):
@@ -132,10 +139,13 @@ def _edge_orientations(vertices: np.ndarray, faces: np.ndarray):
 def validate_body(mesh: Mesh) -> Dict[str, object]:
     """Validate the body contract (Section 5.1 / 5.7 of ADR.md).
 
-    The body must be a single connected, closed, consistently outward-oriented
-    triangular 2-manifold without self-intersections, in metres. Disconnected
-    components — disjoint, nested, or overlapping shells — are not supported:
-    the signed field's sign tests assume one outward-oriented volume.
+    The body must be a single edge-connected, closed, consistently
+    outward-oriented triangular 2-manifold without self-intersections, in
+    metres. Every vertex link must be a single cycle (pinched vertices —
+    shells touching at one vertex — are non-manifold and refused).
+    Disconnected components — disjoint, nested, or overlapping shells — are
+    not supported: the signed field's sign tests assume one outward-oriented
+    volume.
 
     Returns a dict of diagnostic facts about the body. Raises
     :class:`ValidationError` on the first violation (fail-closed).
@@ -146,6 +156,7 @@ def validate_body(mesh: Mesh) -> Dict[str, object]:
     _check_finite(v, mesh.name)
     _check_degenerate(v, f, mesh.name)
     _check_nonmanifold(v, f, mesh.name, closed=True)
+    _check_vertex_links(v, f, mesh.name)
     _check_closed_oriented(v, f, mesh.name)
     _check_connected(v, f, mesh.name)
     _check_outward(v, f, mesh.name)
@@ -200,12 +211,12 @@ def _check_degenerate(v: np.ndarray, f: np.ndarray, name: str) -> None:
     bad = int(np.sum(area2 <= 0.0))
     if bad > 0:
         raise ValidationError(f"{name}: {bad} degenerate triangle(s) (zero area)")
-    below_guard = int(np.sum(area2 <= _RAY_PARITY_AREA_GUARD_M2))
+    below_guard = int(np.sum(area2 <= _INTERSECTION_AREA_GUARD_M2))
     if below_guard > 0:
         raise ValidationError(
             f"{name}: {below_guard} degenerate triangle(s) at or below the "
-            f"ray-parity guard ({_RAY_PARITY_AREA_GUARD_M2:g} m^2 area-normal); "
-            "the parity fallback cannot see them"
+            f"intersection guard ({_INTERSECTION_AREA_GUARD_M2:g} m^2 "
+            "area-normal); the exact segment/ray tests cannot see them"
         )
 
 
@@ -255,14 +266,60 @@ def _check_outward(v: np.ndarray, f: np.ndarray, name: str) -> None:
         )
 
 
+def _check_vertex_links(v: np.ndarray, f: np.ndarray, name: str) -> None:
+    """Every vertex link must be a single cycle (manifold vertex).
+
+    The link of vertex ``v`` is the polygon formed by the edges opposite ``v``
+    in its incident faces. On a closed 2-manifold it is one cycle: every link
+    vertex has degree 2 and the link is connected. Two shells touching at one
+    vertex produce two disjoint cycles (a pinched, non-manifold vertex) and
+    are refused even though each shell is individually closed and outward.
+    """
+    incident: Dict[int, List[Tuple[int, int]]] = {}
+    for i0, i1, i2 in f.tolist():
+        tri = (i0, i1, i2)
+        for k, vert in enumerate(tri):
+            incident.setdefault(vert, []).append(
+                (tri[(k + 1) % 3], tri[(k + 2) % 3])
+            )
+    for vert in sorted(incident):
+        adj: Dict[int, List[int]] = {}
+        for a, b in incident[vert]:
+            adj.setdefault(a, []).append(b)
+            adj.setdefault(b, []).append(a)
+        for node in sorted(adj):
+            if len(adj[node]) != 2:
+                raise ValidationError(
+                    f"{name}: non-manifold vertex link at vertex {vert} "
+                    f"(link vertex {node} has {len(adj[node])} link edges)"
+                )
+        start = min(adj)
+        seen = {start}
+        prev, cur = None, start
+        while True:
+            nbrs = adj[cur]
+            nxt = nbrs[0] if nbrs[0] != prev else nbrs[1]
+            if nxt == start:
+                break
+            prev, cur = cur, nxt
+            seen.add(cur)
+        if len(seen) != len(adj):
+            raise ValidationError(
+                f"{name}: non-manifold vertex link at vertex {vert}: "
+                f"{len(adj)} link vertices in multiple cycles (pinched vertex; "
+                "shells touching at a vertex are not supported)"
+            )
+
+
 def _check_connected(v: np.ndarray, f: np.ndarray, name: str) -> None:
-    """The body must be one connected surface (faces linked by shared vertices).
+    """The body must be one edge-connected surface (faces linked by shared edges).
 
     Disconnected components — disjoint, nested, or overlapping shells — are
     refused: an inward or nested component breaks the sign tests even when the
-    aggregate signed volume is positive, and overlapping shells make ray
-    parity ambiguous. With one connected component, the aggregate outward
-    check is exactly the per-component orientation check.
+    aggregate signed volume is positive. Vertex-only contact does not connect
+    faces (and is separately refused by the vertex-link check). With one
+    connected component, the aggregate outward check is exactly the
+    per-component orientation check.
     """
     n_faces = f.shape[0]
     parent = list(range(n_faces))
@@ -273,15 +330,16 @@ def _check_connected(v: np.ndarray, f: np.ndarray, name: str) -> None:
             i = parent[i]
         return i
 
-    first_face_of_vertex: Dict[int, int] = {}
+    first_face_of_edge: Dict[Tuple[int, int], int] = {}
     for fi, (i0, i1, i2) in enumerate(f.tolist()):
-        for vert in (i0, i1, i2):
-            if vert in first_face_of_vertex:
-                ra, rb = find(first_face_of_vertex[vert]), find(fi)
+        for a, b in ((i0, i1), (i1, i2), (i2, i0)):
+            key = _edge_key(a, b)
+            if key in first_face_of_edge:
+                ra, rb = find(first_face_of_edge[key]), find(fi)
                 if ra != rb:
                     parent[ra] = rb
             else:
-                first_face_of_vertex[vert] = fi
+                first_face_of_edge[key] = fi
     n_components = len({find(fi) for fi in range(n_faces)})
     if n_components != 1:
         raise ValidationError(
@@ -294,18 +352,26 @@ def _check_connected(v: np.ndarray, f: np.ndarray, name: str) -> None:
 def _check_self_intersection(v: np.ndarray, f: np.ndarray, name: str) -> None:
     """Exact triangle-triangle self-intersection test (Möller 1997).
 
-    Pairs sharing a vertex are excluded (they trivially touch at that vertex).
-    Candidate search is the deterministic BVH broad phase, including pairs
-    within a single leaf.
+    Pairs sharing no vertex: any intersection is improper. Pairs sharing a
+    vertex or edge: tested for intersection *beyond* the shared simplex
+    (:func:`~button_studio.geometry.adjacent_tri_tri_improper`) — sharing a
+    simplex is how valid manifold neighbours touch, but faces that cross
+    elsewhere while sharing a vertex are still self-intersecting. Candidate
+    search is the deterministic BVH broad phase, including pairs within a
+    single leaf.
     """
     bvh = BVH(v, f)
     hits: List[Tuple[int, int]] = []
     for i, j in self_candidate_pairs(bvh):
-        if len(set(f[i].tolist()) & set(f[j].tolist())) > 0:
-            continue
+        shared = set(f[i].tolist()) & set(f[j].tolist())
         a, b, c = (v[f[i, k]] for k in range(3))
         d, e, g = (v[f[j, k]] for k in range(3))
-        if tri_tri_intersect(a, b, c, d, e, g):
+        if not shared:
+            improper = tri_tri_intersect(a, b, c, d, e, g)
+        else:
+            sv = v[min(shared)] if len(shared) == 1 else None
+            improper = adjacent_tri_tri_improper(a, b, c, d, e, g, len(shared), sv)
+        if improper:
             hits.append((int(i), int(j)))
     if hits:
         raise ValidationError(

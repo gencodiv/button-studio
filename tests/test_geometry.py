@@ -3,9 +3,11 @@ import numpy as np
 from button_studio.analytic import make_sphere
 from button_studio.geometry import (
     BVH,
+    adjacent_tri_tri_improper,
     barycentric_coords,
     point_triangle_closest,
     ray_triangle_intersect,
+    segment_triangle_intersect,
     tri_tri_intersect,
 )
 
@@ -108,6 +110,84 @@ def test_tri_tri_touching_vertex():
     e = np.array([2.0, 0.0, 0.0])
     f = np.array([1.0, 1.0, 0.0])
     assert tri_tri_intersect(a, b, c, d, e, f) is True
+
+
+def test_adjacent_coplanar_neighbours_proper():
+    # Two coplanar triangles sharing an edge on opposite sides (a box face):
+    # the overlap is exactly the shared edge (zero area) -> proper.
+    a = np.array([0.0, 0.0, 0.0])
+    b = np.array([1.0, 0.0, 0.0])
+    c = np.array([1.0, 1.0, 0.0])
+    d = np.array([0.0, 0.0, 0.0])
+    e = np.array([1.0, 1.0, 0.0])
+    f = np.array([0.0, 1.0, 0.0])
+    assert adjacent_tri_tri_improper(a, b, c, d, e, f, 2) is False
+
+
+def test_adjacent_coplanar_folded_overlap_improper():
+    # Same shared edge, but the second triangle folds back over the first:
+    # positive-area overlap beyond the shared edge -> improper.
+    a = np.array([0.0, 0.0, 0.0])
+    b = np.array([1.0, 0.0, 0.0])
+    c = np.array([1.0, 1.0, 0.0])
+    d = np.array([0.0, 0.0, 0.0])
+    e = np.array([1.0, 1.0, 0.0])
+    f = np.array([0.8, 0.2, 0.0])
+    assert adjacent_tri_tri_improper(a, b, c, d, e, f, 2) is True
+
+
+def test_adjacent_shared_vertex_fan_proper():
+    # Non-coplanar triangles sharing only a vertex, fanning apart: proper.
+    a = np.array([0.0, 0.0, 0.0])
+    b = np.array([1.0, 0.0, 0.0])
+    c = np.array([0.0, 1.0, 0.0])
+    d = np.array([0.0, 0.0, 0.0])
+    e = np.array([-1.0, 0.0, 0.0])
+    f = np.array([0.0, 0.0, 1.0])
+    assert adjacent_tri_tri_improper(a, b, c, d, e, f, 1, a) is False
+
+
+def test_adjacent_shared_vertex_crossing_improper():
+    # Review case: faces (1,2,3) and (0,2,4) of the folded bipyramid share
+    # vertex 2 but cross at (0.5, 1.25, 0.25), interior to both.
+    V = np.array(
+        [(0, 0, 0), (2, 0, 0), (0, 2, 0), (0, 0, 2), (2, 2, 1)], dtype=np.float64
+    )
+    t1 = V[[1, 2, 3]]
+    t2 = V[[0, 2, 4]]
+    assert adjacent_tri_tri_improper(*t1, *t2, 1, V[2]) is True
+
+
+def test_adjacent_coplanar_shared_vertex_overlap_improper():
+    a = np.array([0.0, 0.0, 0.0])
+    b = np.array([1.0, 0.0, 0.0])
+    c = np.array([0.0, 1.0, 0.0])
+    d = np.array([0.0, 0.0, 0.0])
+    e = np.array([0.8, 0.2, 0.0])
+    f = np.array([0.2, 0.8, 0.0])
+    assert adjacent_tri_tri_improper(a, b, c, d, e, f, 1, a) is True
+
+
+def test_segment_triangle_intersect():
+    a = np.array([0.0, 0.0, 0.0])
+    b = np.array([1.0, 0.0, 0.0])
+    c = np.array([0.0, 1.0, 0.0])
+    hit = segment_triangle_intersect(
+        np.array([0.2, 0.2, -1.0]), np.array([0.2, 0.2, 1.0]), a, b, c
+    )
+    assert hit is not None and np.allclose(hit, [0.2, 0.2, 0.0], atol=1e-12)
+    # Segment ending before the triangle: no hit.
+    assert (
+        segment_triangle_intersect(
+            np.array([0.2, 0.2, -2.0]), np.array([0.2, 0.2, -1.0]), a, b, c
+        )
+        is None
+    )
+    # Hit exactly at a triangle vertex is returned (caller excludes it).
+    hit = segment_triangle_intersect(
+        np.array([0.0, 0.0, -1.0]), np.array([0.0, 0.0, 1.0]), a, b, c
+    )
+    assert hit is not None and np.allclose(hit, a, atol=1e-12)
 
 
 def test_bvh_nearest_matches_brute_force():
