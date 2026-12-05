@@ -1,4 +1,20 @@
-# Button Studio
+<div align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/button-studio-header-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="assets/button-studio-header-light.svg">
+    <img alt="Button Studio — Deterministic signed-distance gauge in Python and NumPy for 3D garment fitting over closed outward-oriented meshes" src="assets/button-studio-header-light.svg" width="800">
+  </picture>
+</div>
+
+<p align="center">
+  <a href="#status">Status</a> ·
+  <a href="#what-this-baseline-provides">Baseline</a> ·
+  <a href="#install">Install</a> ·
+  <a href="#example">Example</a> ·
+  <a href="#units-and-scale">Units</a> ·
+  <a href="#tests">Tests</a> ·
+  <a href="ADR.md">ADR</a>
+</p>
 
 Fit and inspect synthetic 3D garments with a deterministic signed-distance
 gauge.
@@ -17,20 +33,11 @@ same numbers on any machine.
 
 ## Status
 
-**Pre-release.** There is no PyPI package or GitHub release yet; install from
-source as shown below.
+The measurement library is available from `main`. It includes the synthetic mannequin, mesh validation and signed-distance measurements. The garment inspection CLI and GLB export are in [PR #2](https://github.com/gencodiv/button-studio/pull/2).
 
-* This branch is the measurement **baseline**: the signed-distance gauge, the
-  fail-closed body contract, and the deterministic synthetic mannequin
-  ([PR #1](https://github.com/gencodiv/button-studio/pull/1)).
-* The runnable **dress-and-inspect working example** — garment placement,
-  clearance/contact/penetration reporting, per-region report, `.glb` export
-  with a clearance colour map, and the `button-studio` CLI — is stacked on top
-  of this baseline in
-  [PR #2](https://github.com/gencodiv/button-studio/pull/2).
-
-The project was previously named DrapeGauge. The install name is now
-`button-studio` and the Python import name is `button_studio`.
+<p align="center">
+  <img src="assets/button-studio-3d.png" alt="Three-panel 3D WebGL render from button_studio: watertight 2,306-vertex synthetic mannequin with height-band regions (hem, hip, waist, bust, neck), +12 mm normal-offset ease shell with SDF contour rings, and verified SignedDistanceField query vectors showing +162.66 mm ease at [0, 1.15, 0.30] and -116.47 mm interior penetration at [0, 0.90, 0.00]" width="840">
+</p>
 
 ## What this baseline provides
 
@@ -63,12 +70,16 @@ The **measurement instrument** and its contract:
 
 ## Install
 
+DrapeGauge is now Button Studio. The package name is `button-studio` and the Python import is `button_studio`.
+
 Requires Python ≥ 3.9 and `numpy` ≥ 1.22. CI runs the suite on Python 3.11
 and 3.12.
 
-From a checkout of this branch:
+Install from the default branch:
 
 ```bash
+git clone https://github.com/gencodiv/button-studio.git
+cd button-studio
 python -m venv .venv && . .venv/bin/activate
 pip install .
 ```
