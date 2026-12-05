@@ -9,12 +9,12 @@ pinched vertices); the garment is an open triangular mesh. The gauge never
 carrying the reason.
 
 Scale contract: coordinates are metres and validation is scale-invariant —
-there is no implicit rescaling and no absolute size bound. Degeneracy is
+there is no implicit rescaling and no absolute size bound. The exact
+intersection tests use relative (scale-invariant) guards. Degeneracy is
 exact: a triangle is degenerate if its area-normal is zero, or at or below
-``1e-30`` m², the absolute determinant guard under which the exact
-segment/ray intersection tests can no longer see the triangle. Such triangles
-are refused at validation time rather than silently corrupting later
-measurements.
+``1e-30`` m², the absolute floor tied to the ray/triangle utility's
+determinant guard. Such triangles are refused at validation time rather than
+silently corrupting later measurements.
 """
 
 from __future__ import annotations
@@ -33,8 +33,8 @@ from .geometry import (
 )
 
 #: Area-normal threshold (m²) matching the absolute ``|det| < 1e-30`` guard in
-#: the ray/triangle and segment/triangle tests. Triangles at or below it are
-#: invisible to those exact tests.
+#: the ray/triangle utility. Triangles at or below it are invisible to that
+#: test. (The segment/triangle test uses a relative, scale-invariant guard.)
 _INTERSECTION_AREA_GUARD_M2 = 1e-30
 
 
@@ -216,7 +216,7 @@ def _check_degenerate(v: np.ndarray, f: np.ndarray, name: str) -> None:
         raise ValidationError(
             f"{name}: {below_guard} degenerate triangle(s) at or below the "
             f"intersection guard ({_INTERSECTION_AREA_GUARD_M2:g} m^2 "
-            "area-normal); the exact segment/ray tests cannot see them"
+            "area-normal); the ray/triangle utility cannot see them"
         )
 
 

@@ -187,10 +187,13 @@ def test_tetrahedra_touching_at_vertex_rejected():
     assert "vertex link" in str(exc.value)
 
 
-def test_folded_bipyramid_shared_vertex_crossing_rejected():
+@pytest.mark.parametrize("scale", [1.0, 1e-11, 1e-12])
+def test_folded_bipyramid_shared_vertex_crossing_rejected(scale):
     # Review case: faces (1,2,3) and (0,2,4) share vertex 2 but intersect at
     # (0.5, 1.25, 0.25), interior to both. Sharing a vertex must not exempt
-    # a pair from the self-intersection test.
+    # a pair from the self-intersection test — at any scale. The segment
+    # determinant scales as scale^3, so an absolute guard silently accepted
+    # this mesh at 1e-11 and 1e-12.
     V = np.array(
         [(0, 0, 0), (2, 0, 0), (0, 2, 0), (0, 0, 2), (2, 2, 1)], dtype=np.float64
     )
@@ -199,14 +202,15 @@ def test_folded_bipyramid_shared_vertex_crossing_rejected():
         dtype=np.int64,
     )
     with pytest.raises(ValidationError) as exc:
-        validate_body(Mesh(V, F, name="folded-bipyramid"))
+        validate_body(Mesh(V * scale, F, name=f"folded-bipyramid-{scale:g}"))
     assert "self-intersecting" in str(exc.value)
 
 
-def test_convex_bipyramid_accepted():
+@pytest.mark.parametrize("scale", [1.0, 1e-11, 1e-12])
+def test_convex_bipyramid_accepted(scale):
     # Positive control: a genuine convex bipyramid (apices on opposite sides
     # of the base, projections inside the base triangle). All adjacent pairs
-    # touch exactly at their shared simplices.
+    # touch exactly at their shared simplices — at any scale.
     V = np.array(
         [(0, 0, 0), (2, 0, 0), (1, 2, 0), (1, 0.7, 2), (1, 0.7, -2)],
         dtype=np.float64,
@@ -215,7 +219,7 @@ def test_convex_bipyramid_accepted():
         [(0, 1, 3), (1, 2, 3), (2, 0, 3), (1, 0, 4), (2, 1, 4), (0, 2, 4)],
         dtype=np.int64,
     )
-    validate_body(ensure_outward(Mesh(V, F, name="convex-bipyramid")))
+    validate_body(ensure_outward(Mesh(V * scale, F, name=f"convex-bipyramid-{scale:g}")))
 
 
 def test_garment_allows_open_but_rejects_nonmanifold():

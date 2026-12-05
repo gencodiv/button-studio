@@ -133,11 +133,14 @@ connected component, the aggregate outward-volume check is exactly the
 per-component orientation check.
 
 **Scale and degeneracy contract.** Coordinates are metres; validation is
-scale-invariant (no rescaling, no absolute size bound). A triangle is
+scale-invariant (no rescaling, no absolute size bound). The exact
+intersection tests use relative guards: the segment–triangle determinant
+scales as the cube of the mesh scale, so an absolute guard would silently
+disable self-intersection detection on small meshes. A triangle is
 degenerate if its area-normal is zero, or at or below `1e-30` m² — the
-absolute determinant guard under which the exact segment/ray intersection
-tests can no longer see the triangle. Such triangles are refused at
-validation time rather than silently corrupting later measurements.
+absolute floor tied to the ray/triangle utility's determinant guard. Such
+triangles are refused at validation time rather than silently corrupting
+later measurements.
 
 ### 5.2 Synthetic garment mesh
 

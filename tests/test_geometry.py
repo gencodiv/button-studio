@@ -1,4 +1,5 @@
 import numpy as np
+import pytest
 
 from button_studio.analytic import make_sphere
 from button_studio.geometry import (
@@ -188,6 +189,21 @@ def test_segment_triangle_intersect():
         np.array([0.0, 0.0, -1.0]), np.array([0.0, 0.0, 1.0]), a, b, c
     )
     assert hit is not None and np.allclose(hit, a, atol=1e-12)
+
+
+@pytest.mark.parametrize("scale", [1.0, 1e-11, 1e-12])
+def test_segment_triangle_intersect_scale_invariant(scale):
+    # The segment determinant scales as scale^3; the guard must be relative
+    # so a genuine piercing is detected at any scale.
+    a = np.array([0.0, 0.0, 0.0]) * scale
+    b = np.array([1.0, 0.0, 0.0]) * scale
+    c = np.array([0.0, 1.0, 0.0]) * scale
+    hit = segment_triangle_intersect(
+        np.array([0.2, 0.2, -1.0]) * scale, np.array([0.2, 0.2, 1.0]) * scale,
+        a, b, c,
+    )
+    assert hit is not None
+    assert np.allclose(hit / scale, [0.2, 0.2, 0.0], rtol=0.0, atol=1e-9)
 
 
 def test_bvh_nearest_matches_brute_force():
