@@ -2,7 +2,7 @@
 
 - **Status:** Accepted
 - **Date:** 2026-12-05
-- **Scope:** DrapeGauge — an English-language, open-source 3D garment-fitting
+- **Scope:** Button Studio — an English-language, open-source 3D garment-fitting
   measurement tool. This record fixes the fitting/clearance architecture and
   its definitions, and the public primary sources that informed them.
 
@@ -10,7 +10,7 @@
 
 ## 1. Context
 
-DrapeGauge must answer one question reproducibly: **does a given garment fit
+Button Studio must answer one question reproducibly: **does a given garment fit
 a given body, and by how much?** "Fit" here means *clearance* (the garment
 floats over the body, i.e. ease) and *penetration* (the garment sinks into the
 body). It is a *measurement* problem, not a cloth-simulation problem.
@@ -37,7 +37,7 @@ drape meter — rather than claiming absolute fit/clearance from a solver:
 
 The common thread: solvers are validated for *relative* drape on calibrated
 fabrics, and their numeric output is bounded by parameter and mesh accuracy.
-DrapeGauge therefore does not derive fit from a solver.
+Button Studio therefore does not derive fit from a solver.
 
 **Fit/clearance is a pure geometry measurement.** Whether a mesh floats or
 penetrates a body is a signed-distance question. A closed, outward-oriented
@@ -45,7 +45,7 @@ body surface defines a signed field: outside is positive, inside is negative.
 This can be computed deterministically in-process with no GPU, no dynamics,
 and no fabric parameters. Prior art uses distance fields for garments
 explicitly — DrapeNet (De Luigi et al., CVPR 2023) models garments as
-unsigned distance fields — but DrapeGauge needs a *signed* field against a
+unsigned distance fields — but Button Studio needs a *signed* field against a
 closed body, which is what distinguishes ease from penetration.
 
 ## 2. Decision drivers
@@ -129,7 +129,7 @@ field.
 
 ### 5.3 "Fitting" — two senses, kept separate
 
-1. **Body fitting** = choosing the body's anthropometry. In DrapeGauge the
+1. **Body fitting** = choosing the body's anthropometry. In Button Studio the
    body is a deterministic synthetic fixture; it is not a per-run optimisation.
 2. **Garment fitting** = the *measurement* of how the dressed garment relates
    to the body: clearance, ease, contact, penetration. This is the gauge's
@@ -179,7 +179,7 @@ fixed margin.
 
 ## 6. Acceptance gates (versioned)
 
-The acceptance is a frozen, versioned gate set (`drapegauge-gates/v1`):
+The acceptance is a frozen, versioned gate set (`button-studio-gates/v1`):
 
 1. `body_garment_intersecting_triangles == 0` — exact triangle-triangle
    intersection (Möller 1997, float64, no epsilon), candidate search by an
@@ -233,7 +233,7 @@ face-interior sample is enabled.
 * De Luigi, L., Li, R., Guillard, B., Salzmann, M., Fua, P. — "DrapeNet:
   Garment Generation and Self-Supervised Draping", *CVPR 2023*, pp. 1451–1460.
   arXiv [2211.11277](https://arxiv.org/abs/2211.11277). Precedent for
-  representing garments as (unsigned) distance fields; DrapeGauge uses a
+  representing garments as (unsigned) distance fields; Button Studio uses a
   *signed* field against a closed body instead.
 * Ericson, C. — *Real-Time Collision Detection*, Morgan Kaufmann, 2004.
   Source of the point-to-triangle closest-point method and bounding-volume

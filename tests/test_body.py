@@ -1,7 +1,7 @@
 import numpy as np
 
-from drapegauge.body import REGION_NAMES, make_mannequin, region_index_for_y
-from drapegauge.mesh import signed_volume, validate_body
+from button_studio.body import REGION_NAMES, make_mannequin, region_index_for_y
+from button_studio.mesh import signed_volume, validate_body
 
 
 def test_mannequin_is_valid_closed_body():

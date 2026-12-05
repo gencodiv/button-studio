@@ -10,7 +10,7 @@ These exist for two reasons:
 
 Shapes are meshed with deterministic lat-long / box topology and are
 guaranteed closed and outward-oriented (orientation is fixed by construction,
-then asserted by :func:`~drapegauge.mesh.validate_body`).
+then asserted by :func:`~button_studio.mesh.validate_body`).
 """
 
 from __future__ import annotations

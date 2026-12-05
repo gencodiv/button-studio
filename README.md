@@ -1,8 +1,9 @@
-# DrapeGauge
+# Button Studio
 
-A deterministic signed-distance gauge for 3D garment fitting.
+Fit and inspect synthetic 3D garments with a deterministic signed-distance
+gauge.
 
-DrapeGauge answers one question reproducibly: **does a given garment fit a
+Button Studio answers one question reproducibly: **does a given garment fit a
 given body, and by how much?** "Fit" is a pure geometry measurement — the
 *signed distance* from a closed body surface to a garment surface:
 
@@ -10,68 +11,92 @@ given body, and by how much?** "Fit" is a pure geometry measurement — the
 * `sdf = 0` → **contact** (the garment touches the body),
 * `sdf < 0` → **penetration** (the garment sinks into the body).
 
-It is computed in-process with `numpy`, with no GPU, no cloth solver, and no
-fabric parameters. The measurement is deterministic: the same inputs produce
-the same numbers on any machine.
+It is computed in-process with `numpy`: no GPU, no cloth solver, and no fabric
+parameters. The measurement is deterministic — the same inputs produce the
+same numbers on any machine.
 
-See [`ADR.md`](ADR.md) for the design rationale and the public primary sources.
+## Status
 
-## What this provides
+**Pre-release.** There is no PyPI package or GitHub release yet; install from
+source as shown below.
+
+* This branch is the measurement **baseline**: the signed-distance gauge, the
+  fail-closed body contract, and the deterministic synthetic mannequin
+  ([PR #1](https://github.com/gencodiv/button-studio/pull/1)).
+* The runnable **dress-and-inspect working example** — garment placement,
+  clearance/contact/penetration reporting, per-region report, `.glb` export
+  with a clearance colour map, and the `button-studio` CLI — is stacked on top
+  of this baseline in
+  [PR #2](https://github.com/gencodiv/button-studio/pull/2).
+
+The project was previously named DrapeGauge. The install name is now
+`button-studio` and the Python import name is `button_studio`.
+
+## What this baseline provides
 
 The **measurement instrument** and its contract:
 
 * `SignedDistanceField` — signed distance over a closed, outward-oriented body
-  mesh, with the primary normal test and a ray-parity fallback that must agree
-  (a disagreement is surfaced, never silently averaged).
+  mesh. The magnitude is the exact point-to-triangle distance; the sign is the
+  primary outward-normal test, verified by a ray-parity fallback at ambiguous
+  points. A disagreement between the two is surfaced, never silently averaged.
 * `validate_body` / `validate_garment` — fail-closed geometry validation:
   non-finite, degenerate, non-manifold, open, and inverted meshes are refused,
   never "repaired".
 * `make_mannequin` — a deterministic synthetic dress form (a surface of
   revolution, closed and outward-oriented by construction, region-labelled by
   height band).
-* `Mesh` — the numpy triangle-mesh container (metres, `y up, +z front`) with a
-  content hash used to pin fixtures.
-
-The **dress-and-inspect pipeline** (garment placement, clearance/contact/
-penetration reporting, region report, `.glb` export) is layered on top of this
-core.
+* `Mesh` — the `float64` triangle-mesh container (metres, `y up, +z front`)
+  with a SHA-256 content hash used to pin fixtures.
+* Exact triangle–triangle intersection (Möller 1997) and a deterministic
+  bounding-volume hierarchy (nearest-triangle and ray queries).
 
 ## Install
 
-Requires Python ≥ 3.9 and `numpy`.
+Requires Python ≥ 3.9 and `numpy` ≥ 1.22. CI runs the suite on Python 3.11
+and 3.12.
+
+From a checkout of this branch:
 
 ```bash
 python -m venv .venv && . .venv/bin/activate
 pip install .
 ```
 
-For development:
+For a clean development install (editable, with test dependencies):
 
 ```bash
 pip install -e '.[test]'
-pytest
+pytest -q
 ```
 
 ## Example
 
 ```python
-from drapegauge import SignedDistanceField, make_mannequin, validate_body
+from button_studio import SignedDistanceField, make_mannequin, validate_body
 
 body = make_mannequin()
-validate_body(body)                 # raises on any contract violation
+validate_body(body)                 # raises ValidationError on any contract violation
 sdf = SignedDistanceField(body)
 
-# A point 50 mm in front of the bust (outward) is ease:
+# A point at bust height, 300 mm out along +z (the surface there is ~137 mm
+# out), so the garment-side point floats ~163 mm clear of the body:
 r = sdf.signed_distance([0.0, 1.15, 0.30])
-print(r.distance)  # > 0 (metres)
+print(r.distance)                   # +0.16266... (ease, in metres)
 
-# A point inside the body is penetration:
-print(sdf.signed_distance([0.0, 0.9, 0.0]).distance)  # < 0
+# A point on the axis inside the body is penetration:
+print(sdf.signed_distance([0.0, 0.9, 0.0]).distance)
+                                    # -0.11647... (penetration, in metres)
 ```
+
+The positive distance agrees with an independent Catmull-Rom evaluation of the
+published radius profile (`src/button_studio/body.py`) to within 0.001 mm; the
+residual is mesh discretisation. Distances are always measured against the
+actual mesh, not the smooth profile.
 
 ## Units and scale
 
-One convention, no silent conversions (see `ADR.md` § "Units"):
+One convention, no silent conversions (see [`ADR.md`](ADR.md), "Units"):
 
 | Quantity | Unit |
 | --- | --- |
@@ -81,11 +106,30 @@ One convention, no silent conversions (see `ADR.md` § "Units"):
 
 ## Guarantees vs. sampling
 
-The signed distance is a *measurement* at a query point. The magnitude is the
-exact Euclidean distance to the closest surface point; the sign is the
-primary normal test, verified by ray parity at ambiguous points. Exact
-triangle-triangle intersection (a *guarantee* over the whole surface) is part
-of the pipeline's acceptance gates, not this core module.
+The signed distance is a *measurement* at a query point: the magnitude is the
+exact Euclidean distance to the closest surface point, and the sign is the
+primary normal test verified by ray parity at ambiguous points. Exact
+triangle–triangle intersection — a *guarantee* over the whole surface,
+independent of any sample set — is part of the dress-and-inspect pipeline's
+acceptance gates (PR #2), not this core module.
+
+## Tests
+
+```bash
+pytest -q
+```
+
+The suite checks the gauge against analytic sphere and box bodies with
+closed-form signed distances (positive, contact, and negative cases), exercises
+the exact intersection test and BVH, and asserts fail-closed rejection of
+invalid bodies: non-finite coordinates, degenerate triangles, non-manifold
+edges, open meshes, and inverted orientation.
+
+## Design rationale
+
+See [`ADR.md`](ADR.md) for the architecture decision (gauge-first, not
+solver-first), the normative definitions, and the verified public primary
+sources.
 
 ## License
 

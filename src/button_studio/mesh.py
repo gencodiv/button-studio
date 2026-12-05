@@ -1,6 +1,6 @@
 """Mesh containers and fail-closed geometry validation.
 
-A DrapeGauge mesh is a numpy ``float64`` vertex array ``V`` (N, 3) in metres
+A Button Studio mesh is a numpy ``float64`` vertex array ``V`` (N, 3) in metres
 plus an ``int64`` face array ``F`` (M, 3). The body must be a closed,
 consistently outward-oriented triangular manifold; the garment is an open
 triangular mesh. The gauge never "repairs" silently: an invalid mesh is

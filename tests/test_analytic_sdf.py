@@ -1,7 +1,7 @@
 import numpy as np
 
-from drapegauge.analytic import box_sdf, make_box, make_sphere, sphere_sdf
-from drapegauge.sdf import SignedDistanceField
+from button_studio.analytic import box_sdf, make_box, make_sphere, sphere_sdf
+from button_studio.sdf import SignedDistanceField
 
 #: Mesh-vs-analytic tolerance for a lat-long sphere at n_phi=128 / n_theta=64.
 TOL_M = 5e-3  # 5 mm

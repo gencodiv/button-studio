@@ -1,7 +1,7 @@
 import numpy as np
 
-from drapegauge.analytic import make_sphere
-from drapegauge.geometry import (
+from button_studio.analytic import make_sphere
+from button_studio.geometry import (
     BVH,
     barycentric_coords,
     point_triangle_closest,

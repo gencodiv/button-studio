@@ -1,8 +1,8 @@
 import numpy as np
 import pytest
 
-from drapegauge.analytic import make_box
-from drapegauge.mesh import Mesh, ValidationError, validate_body, validate_garment
+from button_studio.analytic import make_box
+from button_studio.mesh import Mesh, ValidationError, validate_body, validate_garment
 
 
 def _box_mesh():
