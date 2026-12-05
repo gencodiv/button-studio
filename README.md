@@ -70,6 +70,8 @@ The **measurement instrument** and its contract:
 
 ## Install
 
+DrapeGauge is now Button Studio. The package name is `button-studio` and the Python import is `button_studio`.
+
 Requires Python ≥ 3.9 and `numpy` ≥ 1.22. CI runs the suite on Python 3.11
 and 3.12.
 
