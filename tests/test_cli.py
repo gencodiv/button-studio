@@ -1,3 +1,4 @@
+import json
 import os
 import subprocess
 import sys
@@ -47,3 +48,15 @@ def test_cli_validate_body_rejects_open(tmp_path):
     proc = _run("validate-body", os.path.join(REPO, "examples", "body_box_open.json"))
     assert proc.returncode != 0
     assert "FAIL" in proc.stdout
+
+
+@pytest.mark.parametrize("index", [0.75, False, "0", -1, 2**64])
+def test_cli_rejects_invalid_vertex_index(tmp_path, index):
+    with open(os.path.join(REPO, "examples", "body_box.json")) as source:
+        mesh = json.load(source)
+    mesh["faces"][0][0] = index
+    path = tmp_path / "mesh.json"
+    path.write_text(json.dumps(mesh))
+    proc = _run("validate-body", str(path))
+    assert proc.returncode == 1
+    assert "integer vertex indices" in proc.stdout

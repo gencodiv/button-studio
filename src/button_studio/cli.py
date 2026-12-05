@@ -55,7 +55,15 @@ def cmd_validate_body(args: argparse.Namespace) -> int:
     with open(args.mesh_json, "r") as fh:
         data = json.load(fh)
     vertices = np.asarray(data["vertices"], dtype=np.float64)
-    faces = np.asarray(data["faces"], dtype=np.int64)
+    raw_faces = data["faces"]
+    if not isinstance(raw_faces, list) or any(
+        not isinstance(face, list) or len(face) != 3
+        or any(type(index) is not int or not 0 <= index < len(vertices) for index in face)
+        for face in raw_faces
+    ):
+        print("FAIL: each face must contain three integer vertex indices in range")
+        return 1
+    faces = np.asarray(raw_faces, dtype=np.int64)
     region_names = data.get("region_names")
     region = np.asarray(data["region"], dtype=np.int64) if "region" in data else None
     mesh = Mesh(vertices=vertices, faces=faces, region=region, region_names=region_names)
