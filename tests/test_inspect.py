@@ -21,6 +21,14 @@ def test_ease_is_positive_and_approx_ease():
     assert len(res.body_garment_intersections) == 0
 
 
+def test_one_mm_ease_has_no_garment_self_intersections():
+    body = make_mannequin()
+    garment = build_garment(body, GarmentSpec(ease_mm=1.0))
+    result = inspect(body, garment)
+    assert result.garment_self_intersections == []
+    assert result.passed
+
+
 def test_contact_is_zero_clearance():
     body = make_mannequin()
     garment = build_garment(body, GarmentSpec(ease_mm=0.0))
