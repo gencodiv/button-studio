@@ -423,11 +423,21 @@ def candidate_triangle_pairs(bvh_a: BVH, bvh_b: BVH) -> List[Tuple[int, int]]:
 
 
 def self_candidate_pairs(bvh: BVH) -> List[Tuple[int, int]]:
-    """Broad-phase candidate pairs within one mesh (self-collision)."""
+    """Broad-phase candidate pairs within one mesh (self-collision).
+
+    Includes pairs inside a single leaf — two intersecting triangles can end
+    up in the same leaf, so skipping them would miss small self-intersections.
+    """
     pairs: List[Tuple[int, int]] = []
 
     def traverse(node: Optional[BVHNode]) -> None:
-        if node is None or node.triangles is not None:
+        if node is None:
+            return
+        if node.triangles is not None:
+            ids = node.triangles
+            for a in range(len(ids)):
+                for b in range(a + 1, len(ids)):
+                    pairs.append((int(ids[a]), int(ids[b])))
             return
         traverse(node.left)
         traverse(node.right)

@@ -40,9 +40,15 @@ The **measurement instrument** and its contract:
   mesh. The magnitude is the exact point-to-triangle distance; the sign is the
   primary outward-normal test, verified by a ray-parity fallback at ambiguous
   points. A disagreement between the two is surfaced, never silently averaged.
+  When the primary test is inconclusive at a non-zero distance (a tangential
+  vertex/edge tie), the parity fallback decides the sign; zero is reserved for
+  genuine contact.
 * `validate_body` / `validate_garment` — fail-closed geometry validation:
-  non-finite, degenerate, non-manifold, open, and inverted meshes are refused,
-  never "repaired".
+  non-finite, degenerate, non-manifold, open, inverted, disconnected (disjoint,
+  nested, or overlapping shells), and self-intersecting bodies are refused,
+  never "repaired". The body contract is a single connected, closed,
+  outward-oriented 2-manifold in metres; validation is scale-invariant (see
+  `ADR.md`, "Component contract" and "Scale and degeneracy contract").
 * `make_mannequin` — a deterministic synthetic dress form (a surface of
   revolution, closed and outward-oriented by construction, region-labelled by
   height band).
@@ -120,10 +126,13 @@ pytest -q
 ```
 
 The suite checks the gauge against analytic sphere and box bodies with
-closed-form signed distances (positive, contact, and negative cases), exercises
-the exact intersection test and BVH, and asserts fail-closed rejection of
-invalid bodies: non-finite coordinates, degenerate triangles, non-manifold
-edges, open meshes, and inverted orientation.
+closed-form signed distances (positive, contact, and negative cases, including
+tangential vertex/edge ties that must not collapse to zero), verifies every
+mannequin ring against an independent evaluation of the published radius
+profile, exercises the exact intersection test and BVH, and asserts fail-closed
+rejection of invalid bodies: non-finite coordinates, degenerate triangles,
+non-manifold edges, open meshes, inverted orientation, disconnected shells
+(including nested and overlapping ones), and self-intersection.
 
 ## Design rationale
 

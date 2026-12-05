@@ -111,7 +111,8 @@ accepted only after the independent gauge passes it.
 
 ### 5.1 Synthetic body mesh
 
-A closed (watertight) triangular manifold `body = {V, F, region}` with:
+A **single connected**, closed (watertight) triangular 2-manifold
+`body = {V, F, region}` without self-intersections, with:
 
 * `V` in **metres**, axes `y up, +z front` (glTF-native).
 * `F` triangles with a **consistent outward orientation**.
@@ -120,6 +121,20 @@ A closed (watertight) triangular manifold `body = {V, F, region}` with:
 
 The gauge accepts a body only if it satisfies the contract and is
 hash-bound (referenced by the SHA-256 of its geometry bytes).
+
+**Component contract.** Disconnected components — disjoint, nested, or
+overlapping shells — are refused. The sign tests assume one outward-oriented
+volume: an inward or nested component breaks them even when the aggregate
+signed volume is positive, and overlapping shells make ray parity ambiguous.
+With one connected component, the aggregate outward-volume check is exactly
+the per-component orientation check.
+
+**Scale and degeneracy contract.** Coordinates are metres; validation is
+scale-invariant (no rescaling, no absolute size bound). A triangle is
+degenerate if its area-normal is zero, or at or below `1e-30` m² — the
+absolute determinant guard under which the ray-parity test can no longer see
+the triangle. Such triangles are refused at validation time rather than
+silently corrupting the sign fallback later.
 
 ### 5.2 Synthetic garment mesh
 
@@ -156,6 +171,12 @@ field.
    verification:** a ray-parity test confirms the sign at ambiguous points
    (closest point on an edge/vertex, where a single face normal is not
    authoritative). A disagreement is reported, never silently averaged.
+   When the primary test is *inconclusive* at a non-zero distance
+   (`dot == 0`, e.g. the offset is tangent to the returned face at a
+   vertex/edge tie), the parity fallback decides the sign; zero is reserved
+   for genuine contact, so a positive true distance is never reported as
+   zero. With the fallback disabled (`parity="never"`), an inconclusive
+   primary test is flagged ambiguous rather than reported as contact.
 4. **Garment samples.** Clearance is evaluated at garment vertices **plus** a
    fixed per-face barycentric sample, so it is measured across faces, not only
    at vertices.
@@ -172,10 +193,12 @@ happens exactly once, at the boundary.
 ### 5.7 Invalid geometry (fail-closed)
 
 Refused (never repaired silently): non-finite coordinates; degenerate
-triangles; non-manifold edges (an edge shared by more than two faces);
-inconsistent orientation; an open body; a garment–body intersection; a
-garment self-intersection; garment vertices outside the body AABB grown by a
-fixed margin.
+triangles (zero area, or at or below the ray-parity guard); non-manifold
+edges (an edge shared by more than two faces); inconsistent orientation; an
+open body; a disconnected body (disjoint, nested, or overlapping shells); a
+self-intersecting body (exact triangle–triangle test, shared-vertex pairs
+excluded); a garment–body intersection; a garment self-intersection; garment
+vertices outside the body AABB grown by a fixed margin.
 
 ## 6. Acceptance gates (versioned)
 

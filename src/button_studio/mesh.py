@@ -1,10 +1,19 @@
 """Mesh containers and fail-closed geometry validation.
 
 A Button Studio mesh is a numpy ``float64`` vertex array ``V`` (N, 3) in metres
-plus an ``int64`` face array ``F`` (M, 3). The body must be a closed,
-consistently outward-oriented triangular manifold; the garment is an open
-triangular mesh. The gauge never "repairs" silently: an invalid mesh is
-refused with a :class:`ValidationError` carrying the reason.
+plus an ``int64`` face array ``F`` (M, 3). The body must be a **single
+connected**, closed, consistently outward-oriented triangular 2-manifold
+without self-intersections; the garment is an open triangular mesh. The gauge
+never "repairs" silently: an invalid mesh is refused with a
+:class:`ValidationError` carrying the reason.
+
+Scale contract: coordinates are metres and validation is scale-invariant —
+there is no implicit rescaling and no absolute size bound. Degeneracy is
+exact: a triangle is degenerate if its area-normal is zero, or at or below
+``1e-30`` m², the absolute determinant guard under which the ray-parity test
+(:func:`~button_studio.geometry.ray_triangle_intersect`) can no longer see the
+triangle. Such triangles are refused at validation time rather than silently
+corrupting the sign fallback later.
 """
 
 from __future__ import annotations
@@ -14,6 +23,12 @@ from dataclasses import dataclass
 from typing import Dict, List, Optional, Tuple
 
 import numpy as np
+
+from .geometry import BVH, self_candidate_pairs, tri_tri_intersect
+
+#: Area-normal threshold (m²) matching the absolute ``|det| < 1e-30`` guard in
+#: the ray/triangle test. Triangles at or below it are invisible to ray parity.
+_RAY_PARITY_AREA_GUARD_M2 = 1e-30
 
 
 class ValidationError(ValueError):
@@ -117,6 +132,11 @@ def _edge_orientations(vertices: np.ndarray, faces: np.ndarray):
 def validate_body(mesh: Mesh) -> Dict[str, object]:
     """Validate the body contract (Section 5.1 / 5.7 of ADR.md).
 
+    The body must be a single connected, closed, consistently outward-oriented
+    triangular 2-manifold without self-intersections, in metres. Disconnected
+    components — disjoint, nested, or overlapping shells — are not supported:
+    the signed field's sign tests assume one outward-oriented volume.
+
     Returns a dict of diagnostic facts about the body. Raises
     :class:`ValidationError` on the first violation (fail-closed).
     """
@@ -127,13 +147,17 @@ def validate_body(mesh: Mesh) -> Dict[str, object]:
     _check_degenerate(v, f, mesh.name)
     _check_nonmanifold(v, f, mesh.name, closed=True)
     _check_closed_oriented(v, f, mesh.name)
+    _check_connected(v, f, mesh.name)
     _check_outward(v, f, mesh.name)
+    _check_self_intersection(v, f, mesh.name)
 
     return {
         "n_vertices": mesh.n_vertices,
         "n_faces": mesh.n_faces,
         "watertight": True,
+        "connected": True,
         "outward_oriented": True,
+        "self_intersecting_triangle_pairs": 0,
     }
 
 
@@ -176,6 +200,13 @@ def _check_degenerate(v: np.ndarray, f: np.ndarray, name: str) -> None:
     bad = int(np.sum(area2 <= 0.0))
     if bad > 0:
         raise ValidationError(f"{name}: {bad} degenerate triangle(s) (zero area)")
+    below_guard = int(np.sum(area2 <= _RAY_PARITY_AREA_GUARD_M2))
+    if below_guard > 0:
+        raise ValidationError(
+            f"{name}: {below_guard} degenerate triangle(s) at or below the "
+            f"ray-parity guard ({_RAY_PARITY_AREA_GUARD_M2:g} m^2 area-normal); "
+            "the parity fallback cannot see them"
+        )
 
 
 def _check_nonmanifold(
@@ -221,6 +252,65 @@ def _check_outward(v: np.ndarray, f: np.ndarray, name: str) -> None:
     if vol <= 0.0:
         raise ValidationError(
             f"{name}: signed volume {vol:.6e} <= 0 (not outward-oriented)"
+        )
+
+
+def _check_connected(v: np.ndarray, f: np.ndarray, name: str) -> None:
+    """The body must be one connected surface (faces linked by shared vertices).
+
+    Disconnected components — disjoint, nested, or overlapping shells — are
+    refused: an inward or nested component breaks the sign tests even when the
+    aggregate signed volume is positive, and overlapping shells make ray
+    parity ambiguous. With one connected component, the aggregate outward
+    check is exactly the per-component orientation check.
+    """
+    n_faces = f.shape[0]
+    parent = list(range(n_faces))
+
+    def find(i: int) -> int:
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    first_face_of_vertex: Dict[int, int] = {}
+    for fi, (i0, i1, i2) in enumerate(f.tolist()):
+        for vert in (i0, i1, i2):
+            if vert in first_face_of_vertex:
+                ra, rb = find(first_face_of_vertex[vert]), find(fi)
+                if ra != rb:
+                    parent[ra] = rb
+            else:
+                first_face_of_vertex[vert] = fi
+    n_components = len({find(fi) for fi in range(n_faces)})
+    if n_components != 1:
+        raise ValidationError(
+            f"{name}: body must be a single connected closed surface; found "
+            f"{n_components} components (disjoint, nested, or overlapping "
+            "shells are not supported)"
+        )
+
+
+def _check_self_intersection(v: np.ndarray, f: np.ndarray, name: str) -> None:
+    """Exact triangle-triangle self-intersection test (Möller 1997).
+
+    Pairs sharing a vertex are excluded (they trivially touch at that vertex).
+    Candidate search is the deterministic BVH broad phase, including pairs
+    within a single leaf.
+    """
+    bvh = BVH(v, f)
+    hits: List[Tuple[int, int]] = []
+    for i, j in self_candidate_pairs(bvh):
+        if len(set(f[i].tolist()) & set(f[j].tolist())) > 0:
+            continue
+        a, b, c = (v[f[i, k]] for k in range(3))
+        d, e, g = (v[f[j, k]] for k in range(3))
+        if tri_tri_intersect(a, b, c, d, e, g):
+            hits.append((int(i), int(j)))
+    if hits:
+        raise ValidationError(
+            f"{name}: self-intersecting body: {len(hits)} intersecting "
+            f"triangle pair(s), first ({hits[0][0]}, {hits[0][1]})"
         )
 
 

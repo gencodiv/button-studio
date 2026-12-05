@@ -59,10 +59,14 @@ def _catmull_rom(
     if n < 2:
         return np.full_like(xq, ys[0] if n else 0.0)
 
-    # Tangent at each control point (central differences; one-sided ends).
+    # Tangent at each control point: central differences in the interior,
+    # one-sided slopes at the ends. Every tangent is a derivative dy/dx, so
+    # the endpoint differences are divided by the control spacing too — the
+    # control heights are unevenly spaced, and an unnormalised endpoint
+    # difference would distort the first and last segments (hem and neck).
     m = np.zeros(n)
-    m[0] = ys[1] - ys[0]
-    m[-1] = ys[-1] - ys[-2]
+    m[0] = (ys[1] - ys[0]) / (xs[1] - xs[0])
+    m[-1] = (ys[-1] - ys[-2]) / (xs[-1] - xs[-2])
     if n > 2:
         m[1:-1] = (ys[2:] - ys[:-2]) / (xs[2:] - xs[:-2])
 

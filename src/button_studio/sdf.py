@@ -14,6 +14,13 @@ test (dot product with the outward normal at the closest point) and verified
 by a ray-parity fallback at ambiguous points (closest point on an edge or
 vertex, where a single face normal is not authoritative). A disagreement
 between the two is surfaced in the result, never silently averaged.
+
+When the primary test is *inconclusive* at a non-zero distance (the offset is
+exactly tangent to the returned face normal, ``dot == 0``), the ray-parity
+fallback decides the sign. Zero is reserved for genuine contact (the query
+point lies on the surface); a positive true distance is never reported as
+zero. With ``parity="never"`` an inconclusive primary test cannot be decided:
+the result is flagged ``ambiguous`` and carries distance 0.
 """
 
 from __future__ import annotations
@@ -65,10 +72,14 @@ class SignedDistanceField:
 
         ``parity`` selects when the ray-parity fallback runs:
 
-        * ``"auto"`` (default) — only at ambiguous points (closest point on an
-          edge/vertex), where a single face normal is not authoritative.
+        * ``"auto"`` (default) — at ambiguous points (closest point on an
+          edge/vertex) and whenever the primary normal test is inconclusive
+          (``dot == 0`` at non-zero distance), where a single face normal is
+          not authoritative.
         * ``"always"`` — run it at every non-surface point (used in tests).
-        * ``"never"`` — trust the primary normal test unconditionally.
+        * ``"never"`` — trust the primary normal test unconditionally. An
+          inconclusive primary test then yields distance 0 with
+          ``ambiguous=True`` (undecidable, not contact).
         """
         fi, dist2, q = self.bvh.nearest(p)
         dist = float(np.sqrt(dist2))
@@ -95,7 +106,11 @@ class SignedDistanceField:
 
         run_parity = (
             parity == "always"
-            or (parity == "auto" and on_edge_or_vertex and dist > 0.0)
+            or (
+                parity == "auto"
+                and dist > 0.0
+                and (on_edge_or_vertex or normal_sign == 0)
+            )
         )
         if run_parity:
             parity_inside = self._ray_parity_inside(p)
@@ -103,7 +118,21 @@ class SignedDistanceField:
             if normal_sign != 0 and parity_sign != normal_sign:
                 ambiguous = True
 
-        signed = float(normal_sign) * dist if normal_sign != 0 else 0.0
+        if dist == 0.0:
+            # Genuine contact: the query point lies on the surface.
+            signed = 0.0
+        elif normal_sign != 0:
+            signed = float(normal_sign) * dist
+        elif parity_inside is not None:
+            # Inconclusive primary test (dot == 0 off the surface, e.g. the
+            # closest point is a vertex/edge and the offset is tangent to the
+            # returned face). The parity fallback decides the sign; the true
+            # distance must not collapse to zero.
+            signed = (-1.0 if parity_inside else 1.0) * dist
+        else:
+            # parity="never" and the primary test is inconclusive: undecidable.
+            ambiguous = True
+            signed = 0.0
         return SdfResult(
             distance=signed,
             closest_point=q,
@@ -114,7 +143,15 @@ class SignedDistanceField:
         )
 
     def signed_distances(self, points: np.ndarray, parity: str = "auto") -> np.ndarray:
-        """Signed distances for an (N, 3) array of query points (metres)."""
+        """Signed distances for an (N, 3) array of query points (metres).
+
+        Batch convenience API: it returns the ``distance`` field of each
+        per-point result and does **not** surface the ``ambiguous`` flag.
+        Callers that must detect sign disagreements (normal test vs. ray
+        parity) should use :meth:`signed_distance` per point and inspect
+        ``ambiguous`` — the dress-and-inspect checker does exactly this and
+        reports disagreeing samples.
+        """
         out = np.empty(points.shape[0], dtype=np.float64)
         for i in range(points.shape[0]):
             out[i] = self.signed_distance(points[i], parity=parity).distance
