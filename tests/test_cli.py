@@ -60,3 +60,10 @@ def test_cli_rejects_invalid_vertex_index(tmp_path, index):
     proc = _run("validate-body", str(path))
     assert proc.returncode == 1
     assert "integer vertex indices" in proc.stdout
+
+
+def test_inward_offset_exiting_opposite_surface_fails(tmp_path):
+    proc = _run("dress-and-inspect", "--ease-mm", "-300", "--out", str(tmp_path))
+    assert proc.returncode == 1
+    assert "inward ease" in proc.stdout
+    assert not (tmp_path / "report.json").exists()

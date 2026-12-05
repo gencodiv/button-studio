@@ -15,12 +15,13 @@ region-masked clearance report possible.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from typing import Optional
 
 import numpy as np
 
-from .mesh import Mesh, vertex_normals
+from .mesh import Mesh, ValidationError, vertex_normals
 from .units import mm_to_m
 
 
@@ -31,6 +32,12 @@ class GarmentSpec:
     y_min_mm: float = 500.0
     y_max_mm: float = 1250.0
     ease_mm: float = 12.0  # positive = ease, 0 = contact, negative = penetration
+
+    def __post_init__(self):
+        if not all(math.isfinite(x) for x in (self.ease_mm, self.y_min_mm, self.y_max_mm)):
+            raise ValidationError("ease and band limits must be finite")
+        if self.y_min_mm >= self.y_max_mm:
+            raise ValidationError("the lower band limit must be below the upper limit")
 
     @property
     def y_min_m(self) -> float:
@@ -62,6 +69,8 @@ def build_garment(body: Mesh, spec: GarmentSpec, name: str = "garment") -> Mesh:
     band_mask = np.all((V[F, 1] >= y_min) & (V[F, 1] <= y_max), axis=1)
     selected_faces = F[band_mask]
 
+    if not len(selected_faces):
+        raise ValidationError("the height band contains no body faces")
     used = np.unique(selected_faces)
     remap = {int(old): i for i, old in enumerate(used)}
     new_faces = np.asarray(

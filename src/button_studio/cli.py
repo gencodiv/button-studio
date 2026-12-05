@@ -54,7 +54,14 @@ def cmd_dress_and_inspect(args: argparse.Namespace) -> int:
 def cmd_validate_body(args: argparse.Namespace) -> int:
     with open(args.mesh_json, "r") as fh:
         data = json.load(fh)
-    vertices = np.asarray(data["vertices"], dtype=np.float64)
+    raw_vertices = data["vertices"]
+    if not isinstance(raw_vertices, list) or any(
+        not isinstance(row, list) or len(row) != 3
+        or any(type(value) not in (int, float) for value in row)
+        for row in raw_vertices
+    ):
+        raise ValidationError("vertices must be triples of numbers")
+    vertices = np.asarray(raw_vertices, dtype=np.float64)
     raw_faces = data["faces"]
     if not isinstance(raw_faces, list) or any(
         not isinstance(face, list) or len(face) != 3
@@ -65,7 +72,15 @@ def cmd_validate_body(args: argparse.Namespace) -> int:
         return 1
     faces = np.asarray(raw_faces, dtype=np.int64)
     region_names = data.get("region_names")
-    region = np.asarray(data["region"], dtype=np.int64) if "region" in data else None
+    region = None
+    if "region" in data:
+        labels = data["region"]
+        if not isinstance(labels, list) or len(labels) != len(vertices) or any(
+            type(label) is not int or label < 0
+            or (region_names is not None and label >= len(region_names)) for label in labels
+        ):
+            raise ValidationError("region must contain one valid integer label per vertex")
+        region = np.asarray(labels, dtype=np.int64)
     mesh = Mesh(vertices=vertices, faces=faces, region=region, region_names=region_names)
     try:
         facts = validate_body(mesh)
@@ -105,7 +120,11 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv=None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
-    return args.func(args)
+    try:
+        return args.func(args)
+    except (ValueError, KeyError, OSError, OverflowError, TypeError) as exc:
+        print(f"FAIL: {exc}")
+        return 1
 
 
 if __name__ == "__main__":

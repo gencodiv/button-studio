@@ -50,6 +50,11 @@ def dress_and_inspect(
 
     result = inspect(body, garment, config)
 
+    if spec.ease_mm < 0:
+        vertex_distances = result.sample_sdf_m[result.sample_kinds == 0]
+        if (vertex_distances > config.contact_tol_m).any():
+            raise ValidationError("inward ease places garment vertices outside the body")
+
     os.makedirs(out_dir, exist_ok=True)
     glb_path = os.path.join(out_dir, "dress.glb")
     report_path = os.path.join(out_dir, "report.json")
