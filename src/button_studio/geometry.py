@@ -183,7 +183,9 @@ def _tri_tri_coplanar(
         d2x = q1[0] - q0[0]
         d2y = q1[1] - q0[1]
         denom = d1x * d2y - d1y * d2x
-        if abs(denom) < 1e-30:
+        # Relative parallelism guard: scale-invariant (an absolute guard
+        # would disable the test on small meshes).
+        if abs(denom) <= 1e-12 * float(np.hypot(d1x, d1y)) * float(np.hypot(d2x, d2y)):
             return False
         ex = q0[0] - p0[0]
         ey = q0[1] - p0[1]
@@ -293,11 +295,14 @@ def segment_triangle_intersect(
     ``abc``, or ``None``.
 
     Möller-Trumbore with ``t`` in ``[0, 1]``. A segment parallel to the
-    triangle plane to within float64 reliability (relative ``|det|`` at or
-    below ``1e-12``, or below the absolute degenerate guard) has no
-    well-defined piercing point and returns ``None``; coplanar overlap is
-    decided by the area test in :func:`adjacent_tri_tri_improper`. Without
-    the relative guard, a near-parallel segment through a shared vertex
+    triangle plane to within float64 reliability (``|det|`` at or below
+    ``1e-12`` relative to ``‖direction‖ · ‖normal‖``) has no well-defined
+    piercing point and returns ``None``; coplanar overlap is decided by the
+    area test in :func:`adjacent_tri_tri_improper`. The guard is purely
+    relative — the determinant scales as the cube of the mesh scale here
+    (the direction is the segment vector, not a unit ray), so an absolute
+    guard would silently disable the test on small meshes. Without the
+    relative guard, a near-parallel segment through a shared vertex
     amplifies representation noise into a spurious interior hit.
     """
     direction = p1 - p0
@@ -308,7 +313,7 @@ def segment_triangle_intersect(
     scale = float(np.linalg.norm(direction)) * float(
         np.linalg.norm(np.cross(edge1, edge2))
     )
-    if abs(det) < 1e-30 or abs(det) <= 1e-12 * scale:
+    if abs(det) <= 1e-12 * scale:
         return None
     inv_det = 1.0 / det
     tvec = p0 - a
