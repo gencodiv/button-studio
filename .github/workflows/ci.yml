@@ -28,3 +28,13 @@ jobs:
           pip wheel . --no-deps -w dist
           pip install --force-reinstall --no-deps dist/*.whl
           cd /tmp && python -c "import numpy as np; import button_studio; from button_studio import SignedDistanceField, make_mannequin, validate_body; from button_studio.analytic import make_box, box_sdf; validate_body(make_mannequin()); s = SignedDistanceField(make_box((1.0, 1.0, 1.0))); p = np.array([-1.0, -2.5, -2.5]); r = s.signed_distance(p); assert abs(r.distance - box_sdf(p)) < 1e-12; print('wheel smoke OK', button_studio.__version__)"
+      - name: Run example CLI
+        run: |
+          button-studio dress-and-inspect --out /tmp/bs-out
+          test -s /tmp/bs-out/report.json
+          test -s /tmp/bs-out/dress.glb
+      - name: Exercise a failure through the public interface
+        run: |
+          button-studio dress-and-inspect --ease-mm -5 --out /tmp/bs-fail || code=$?
+          # A penetrating placement must fail (non-zero exit), not crash.
+          test "${code:-0}" -ne 0

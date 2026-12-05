@@ -431,12 +431,15 @@ def adjacent_tri_tri_improper(
         return False
     scale = float(np.sqrt(max(l1, l2)))
     tol = 1e-9 * scale
-    for p0, p1 in ((a, b), (b, c), (c, a)):
-        hit = segment_triangle_intersect(p0, p1, d, e, f)
-        if hit is not None and float(np.linalg.norm(hit - shared_vertex)) > tol:
-            return True
-    for p0, p1 in ((d, e), (e, f), (f, d)):
-        hit = segment_triangle_intersect(p0, p1, a, b, c)
+    # The common line cuts each triangle in a segment starting at the
+    # shared vertex. Any overlap ends on at least one opposite edge.
+    # Testing incident edges can turn roundoff at their known endpoint
+    # into a false piercing when they are nearly parallel to the plane.
+    first = (a, b, c)
+    second = (d, e, f)
+    for triangle, other in ((first, second), (second, first)):
+        p0, p1 = (v for v in triangle if not np.array_equal(v, shared_vertex))
+        hit = segment_triangle_intersect(p0, p1, *other)
         if hit is not None and float(np.linalg.norm(hit - shared_vertex)) > tol:
             return True
     return False
