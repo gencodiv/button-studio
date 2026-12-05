@@ -1,0 +1,489 @@
+"""Geometry primitives used by the independent checker.
+
+All functions operate on ``numpy.float64`` arrays and are deterministic: for a
+fixed input they produce the same bytes on any machine. No randomness, no
+wall-clock dependence.
+
+References
+----------
+* Möller, "A Fast Triangle-Triangle Intersection Test", Journal of Graphics
+  Tools 2(2):25-30, 1997. https://doi.org/10.1080/10867651.1997.10487472
+* Ericson, "Real-Time Collision Detection", Morgan Kaufmann, 2004
+  (point-to-triangle closest-point and bounding-volume hierarchies).
+* Möller & Trumbore, "Fast, Minimum Storage Ray/Triangle Intersection",
+  Journal of Graphics Tools 2(1):21-28, 1997.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import List, Optional, Tuple
+
+import numpy as np
+
+FLOAT64 = np.float64
+Vector3 = np.ndarray  # shape (3,)
+
+
+def triangle_normal(a: Vector3, b: Vector3, c: Vector3) -> np.ndarray:
+    """Return the (unnormalised) normal ``(b - a) x (c - a)``.
+
+    For a consistently wound triangle the length equals twice the area.
+    """
+    return np.cross(b - a, c - a)
+
+
+def triangle_area(a: Vector3, b: Vector3, c: Vector3) -> float:
+    """Return the area of the triangle (half the cross-product norm)."""
+    return 0.5 * float(np.linalg.norm(triangle_normal(a, b, c)))
+
+
+def point_triangle_closest(
+    p: Vector3, a: Vector3, b: Vector3, c: Vector3
+) -> Tuple[np.ndarray, float]:
+    """Closest point on triangle ``abc`` to ``p``.
+
+    Returns ``(q, dist2)`` where ``q`` is the closest surface point and
+    ``dist2`` the squared distance. Uses the region-classification method from
+    Ericson, *Real-Time Collision Detection* (2004), section 5.1.5.
+    """
+    ab = b - a
+    ac = c - a
+    ap = p - a
+
+    d1 = float(np.dot(ab, ap))
+    d2 = float(np.dot(ac, ap))
+    if d1 <= 0.0 and d2 <= 0.0:
+        return a, float(np.dot(ap, ap))
+
+    bp = p - b
+    d3 = float(np.dot(ab, bp))
+    d4 = float(np.dot(ac, bp))
+    if d3 >= 0.0 and d4 <= d3:
+        return b, float(np.dot(bp, bp))
+
+    vc = d1 * d4 - d3 * d2
+    if vc <= 0.0 and d1 >= 0.0 and d3 <= 0.0:
+        v = d1 / (d1 - d3)
+        q = a + v * ab
+        return q, float(np.dot(p - q, p - q))
+
+    cp = p - c
+    d5 = float(np.dot(ab, cp))
+    d6 = float(np.dot(ac, cp))
+    if d6 >= 0.0 and d5 <= d6:
+        return c, float(np.dot(cp, cp))
+
+    vb = d5 * d2 - d1 * d6
+    if vb <= 0.0 and d2 >= 0.0 and d6 <= 0.0:
+        w = d2 / (d2 - d6)
+        q = a + w * ac
+        return q, float(np.dot(p - q, p - q))
+
+    va = d3 * d6 - d5 * d4
+    if va <= 0.0 and (d4 - d3) >= 0.0 and (d5 - d6) >= 0.0:
+        w = (d4 - d3) / ((d4 - d3) + (d5 - d6))
+        q = b + w * (c - b)
+        return q, float(np.dot(p - q, p - q))
+
+    denom = va + vb + vc
+    v = vb / denom
+    w = vc / denom
+    q = a + v * ab + w * ac
+    return q, float(np.dot(p - q, p - q))
+
+
+def barycentric_coords(q: Vector3, a: Vector3, b: Vector3, c: Vector3) -> np.ndarray:
+    """Barycentric coordinates ``(u, v, w)`` of ``q`` in triangle ``abc``.
+
+    ``q`` is assumed to lie in the triangle's plane. ``u`` weights ``a``,
+    ``v`` weights ``b``, ``w`` weights ``c``; ``u + v + w == 1``.
+    """
+    v0 = b - a
+    v1 = c - a
+    v2 = q - a
+    d00 = float(np.dot(v0, v0))
+    d01 = float(np.dot(v0, v1))
+    d11 = float(np.dot(v1, v1))
+    d20 = float(np.dot(v2, v0))
+    d21 = float(np.dot(v2, v1))
+    denom = d00 * d11 - d01 * d01
+    if abs(denom) < 1e-30:
+        return np.array([1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0])
+    v = (d11 * d20 - d01 * d21) / denom
+    w = (d00 * d21 - d01 * d20) / denom
+    u = 1.0 - v - w
+    return np.array([u, v, w])
+
+
+def ray_triangle_intersect(
+    origin: Vector3, direction: Vector3, a: Vector3, b: Vector3, c: Vector3
+) -> Optional[float]:
+    """Möller-Trumbore ray/triangle intersection.
+
+    Returns the ray parameter ``t`` of the first intersection with the triangle,
+    or ``None`` if the ray does not hit. Rays are treated as half-open ``t > 0``.
+    """
+    edge1 = b - a
+    edge2 = c - a
+    pvec = np.cross(direction, edge2)
+    det = float(np.dot(edge1, pvec))
+    if abs(det) < 1e-30:
+        return None
+    inv_det = 1.0 / det
+    tvec = origin - a
+    u = float(np.dot(tvec, pvec)) * inv_det
+    if u < 0.0 or u > 1.0:
+        return None
+    qvec = np.cross(tvec, edge1)
+    v = float(np.dot(direction, qvec)) * inv_det
+    if v < 0.0 or u + v > 1.0:
+        return None
+    t = float(np.dot(edge2, qvec)) * inv_det
+    if t <= 0.0:
+        return None
+    return t
+
+
+def _interval_overlap(a0: float, a1: float, b0: float, b1: float) -> bool:
+    return a0 <= b1 and b0 <= a1
+
+
+def _tri_tri_coplanar(
+    a: Vector3, b: Vector3, c: Vector3, d: Vector3, e: Vector3, f: Vector3
+) -> bool:
+    """2D overlap test for coplanar triangles (Möller 1997).
+
+    Projects onto the axis-aligned plane that maximises the triangle areas and
+    tests edge intersections and point containment.
+    """
+    def project(p: Vector3, axis: int) -> Tuple[float, float]:
+        if axis == 0:
+            return (float(p[1]), float(p[2]))
+        if axis == 1:
+            return (float(p[0]), float(p[2]))
+        return (float(p[0]), float(p[1]))
+
+    n = np.cross(b - a, c - a)
+    axis = int(np.argmax(np.abs(n)))
+
+    A = (project(a, axis), project(b, axis), project(c, axis))
+    B = (project(d, axis), project(e, axis), project(f, axis))
+
+    def point_in_tri(p: Tuple[float, float], tri) -> bool:
+        (ax, ay), (bx, by), (cx, cy) = tri
+        s0 = (cx - ax) * (p[1] - ay) - (cy - ay) * (p[0] - ax)
+        s1 = (ax - bx) * (p[1] - by) - (ay - by) * (p[0] - bx)
+        s2 = (bx - cx) * (p[1] - cy) - (by - cy) * (p[0] - cx)
+        return (s0 >= 0 and s1 >= 0 and s2 >= 0) or (s0 <= 0 and s1 <= 0 and s2 <= 0)
+
+    def seg_intersect(p0, p1, q0, q1) -> bool:
+        d1x = p1[0] - p0[0]
+        d1y = p1[1] - p0[1]
+        d2x = q1[0] - q0[0]
+        d2y = q1[1] - q0[1]
+        denom = d1x * d2y - d1y * d2x
+        if abs(denom) < 1e-30:
+            return False
+        ex = q0[0] - p0[0]
+        ey = q0[1] - p0[1]
+        t = (ex * d2y - ey * d2x) / denom
+        s = (ex * d1y - ey * d1x) / denom
+        return 0.0 <= t <= 1.0 and 0.0 <= s <= 1.0
+
+    for i in range(3):
+        for j in range(3):
+            if seg_intersect(A[i], A[(i + 1) % 3], B[j], B[(j + 1) % 3]):
+                return True
+
+    if point_in_tri(A[0], B) or point_in_tri(B[0], A):
+        return True
+    return False
+
+
+def tri_tri_intersect(
+    a: Vector3, b: Vector3, c: Vector3, d: Vector3, e: Vector3, f: Vector3
+) -> bool:
+    """Exact triangle-triangle intersection test (Möller 1997).
+
+    Returns ``True`` if the two closed triangles share any point, including
+    coplanar overlap and touching at an edge or vertex. Computed in float64
+    with no epsilon except for the degenerate-normal guard.
+    """
+    # Plane equation of triangle 1 (a, b, c).
+    n1 = np.cross(b - a, c - a)
+    d1 = -float(np.dot(n1, a))
+    du0 = float(np.dot(n1, d)) + d1
+    du1 = float(np.dot(n1, e)) + d1
+    du2 = float(np.dot(n1, f)) + d1
+    du0du1 = du0 * du1
+    du0du2 = du0 * du2
+    if du0du1 > 0.0 and du0du2 > 0.0:
+        return False
+
+    # Plane equation of triangle 2 (d, e, f).
+    n2 = np.cross(e - d, f - d)
+    d2 = -float(np.dot(n2, d))
+    dv0 = float(np.dot(n2, a)) + d2
+    dv1 = float(np.dot(n2, b)) + d2
+    dv2 = float(np.dot(n2, c)) + d2
+    dv0dv1 = dv0 * dv1
+    dv0dv2 = dv0 * dv2
+    if dv0dv1 > 0.0 and dv0dv2 > 0.0:
+        return False
+
+    # Direction of the intersection line.
+    ddir = np.cross(n1, n2)
+    index = int(np.argmax(np.abs(ddir)))
+
+    vp0 = float(a[index])
+    vp1 = float(b[index])
+    vp2 = float(c[index])
+    up0 = float(d[index])
+    up1 = float(e[index])
+    up2 = float(f[index])
+
+    def compute_intervals(
+        vv0: float,
+        vv1: float,
+        vv2: float,
+        w0: float,
+        w1: float,
+        w2: float,
+        w0w1: float,
+        w0w2: float,
+    ):
+        # w0, w1, w2 are the signed plane distances for this triangle;
+        # vv0..vv2 are the projections onto the largest axis of the line.
+        if w0w1 > 0.0:
+            # w0, w1 on the same side; w2 on the other side or on the plane.
+            isect1 = vv2 + (vv0 - vv2) * w2 / (w2 - w0)
+            isect2 = vv2 + (vv1 - vv2) * w2 / (w2 - w1)
+        elif w0w2 > 0.0:
+            isect1 = vv1 + (vv0 - vv1) * w1 / (w1 - w0)
+            isect2 = vv1 + (vv2 - vv1) * w1 / (w1 - w2)
+        elif (w1 * w2 > 0.0) or (w0 != 0.0):
+            isect1 = vv0 + (vv1 - vv0) * w0 / (w0 - w1)
+            isect2 = vv0 + (vv2 - vv0) * w0 / (w0 - w2)
+        elif w1 != 0.0:
+            isect1 = vv1 + (vv0 - vv1) * w1 / (w1 - w0)
+            isect2 = vv1 + (vv2 - vv1) * w1 / (w1 - w2)
+        elif w2 != 0.0:
+            isect1 = vv2 + (vv0 - vv2) * w2 / (w2 - w0)
+            isect2 = vv2 + (vv1 - vv2) * w2 / (w2 - w1)
+        else:
+            # Triangles are coplanar.
+            return None
+        return (min(isect1, isect2), max(isect1, isect2))
+
+    iv1 = compute_intervals(vp0, vp1, vp2, dv0, dv1, dv2, dv0dv1, dv0dv2)
+    if iv1 is None:
+        return _tri_tri_coplanar(a, b, c, d, e, f)
+    iv2 = compute_intervals(up0, up1, up2, du0, du1, du2, du0du1, du0du2)
+    if iv2 is None:
+        return _tri_tri_coplanar(a, b, c, d, e, f)
+
+    return _interval_overlap(iv1[0], iv1[1], iv2[0], iv2[1])
+
+
+@dataclass
+class BVHNode:
+    lo: np.ndarray  # lower corner of AABB (3,)
+    hi: np.ndarray  # upper corner of AABB (3,)
+    left: Optional["BVHNode"] = None
+    right: Optional["BVHNode"] = None
+    triangles: Optional[np.ndarray] = None  # int32 array of triangle indices
+
+
+class BVH:
+    """A deterministic bounding-volume hierarchy over triangle centroids.
+
+    Split by the centroid median along the longest AABB axis. Used both for
+    nearest-triangle queries, ray traversal (parity fallback), and broad-phase
+    triangle-pair candidate search.
+    """
+
+    def __init__(self, vertices: np.ndarray, faces: np.ndarray):
+        self.vertices = np.asarray(vertices, dtype=FLOAT64)
+        self.faces = np.asarray(faces, dtype=np.int64)
+        self._tris = self.faces
+        self._centroids = self.vertices[self.faces].mean(axis=1)
+        self._lo = self.vertices[self.faces].min(axis=1)
+        self._hi = self.vertices[self.faces].max(axis=1)
+        self.root = self._build(np.arange(len(self.faces), dtype=np.int64))
+
+    def _build(self, tri_ids: np.ndarray) -> BVHNode:
+        lo = self._lo[tri_ids].min(axis=0)
+        hi = self._hi[tri_ids].max(axis=0)
+        if len(tri_ids) <= 4:
+            return BVHNode(lo, hi, triangles=tri_ids)
+        extent = hi - lo
+        axis = int(np.argmax(extent))
+        order = np.argsort(self._centroids[tri_ids, axis], kind="stable")
+        tri_ids = tri_ids[order]
+        mid = len(tri_ids) // 2
+        left = self._build(tri_ids[:mid])
+        right = self._build(tri_ids[mid:])
+        return BVHNode(lo, hi, left=left, right=right)
+
+    def nearest(self, p: Vector3) -> Tuple[int, float, np.ndarray]:
+        """Return ``(face_index, dist2, closest_point)`` for the nearest face."""
+        best_fi = -1
+        best_d2 = np.inf
+        best_q = None
+
+        def visit(node: Optional[BVHNode]) -> None:
+            nonlocal best_fi, best_d2, best_q
+            if node is None:
+                return
+            d2 = _aabb_sq_distance(p, node.lo, node.hi)
+            if d2 >= best_d2:
+                return
+            if node.triangles is not None:
+                for t in node.triangles:
+                    a = self.vertices[self.faces[t, 0]]
+                    b = self.vertices[self.faces[t, 1]]
+                    c = self.vertices[self.faces[t, 2]]
+                    q, dist2 = point_triangle_closest(p, a, b, c)
+                    if dist2 < best_d2:
+                        best_fi = t
+                        best_d2 = dist2
+                        best_q = q
+            else:
+                dl = _aabb_sq_distance(p, node.left.lo, node.left.hi)
+                dr = _aabb_sq_distance(p, node.right.lo, node.right.hi)
+                if dl <= dr:
+                    visit(node.left)
+                    visit(node.right)
+                else:
+                    visit(node.right)
+                    visit(node.left)
+
+        visit(self.root)
+        return best_fi, float(best_d2), best_q
+
+    def ray_crossings(self, origin: Vector3, direction: Vector3) -> List[float]:
+        """Ray parameter ``t`` values of every triangle the ray crosses (t > 0)."""
+        hits: List[float] = []
+
+        def visit(node: Optional[BVHNode]) -> None:
+            if node is None:
+                return
+            if _aabb_ray_interval(origin, direction, node.lo, node.hi) is None:
+                return
+            if node.triangles is not None:
+                for t in node.triangles:
+                    a = self.vertices[self.faces[t, 0]]
+                    b = self.vertices[self.faces[t, 1]]
+                    c = self.vertices[self.faces[t, 2]]
+                    tv = ray_triangle_intersect(origin, direction, a, b, c)
+                    if tv is not None and tv > 0.0:
+                        hits.append(tv)
+            else:
+                visit(node.left)
+                visit(node.right)
+
+        visit(self.root)
+        return hits
+
+
+def _aabb_sq_distance(p: Vector3, lo: Vector3, hi: Vector3) -> float:
+    q = np.clip(p, lo, hi)
+    d = p - q
+    return float(np.dot(d, d))
+
+
+def candidate_triangle_pairs(bvh_a: BVH, bvh_b: BVH) -> List[Tuple[int, int]]:
+    """Broad-phase candidate pairs whose AABBs overlap, across two meshes."""
+    pairs: List[Tuple[int, int]] = []
+
+    def traverse(na: Optional[BVHNode], nb: Optional[BVHNode]) -> None:
+        if na is None or nb is None:
+            return
+        if not _aabb_overlap(na.lo, na.hi, nb.lo, nb.hi):
+            return
+        if na.triangles is not None and nb.triangles is not None:
+            for ti in na.triangles:
+                for tj in nb.triangles:
+                    pairs.append((int(ti), int(tj)))
+        elif na.triangles is not None:
+            traverse(na, nb.left)
+            traverse(na, nb.right)
+        elif nb.triangles is not None:
+            traverse(na.left, nb)
+            traverse(na.right, nb)
+        else:
+            traverse(na.left, nb.left)
+            traverse(na.left, nb.right)
+            traverse(na.right, nb.left)
+            traverse(na.right, nb.right)
+
+    traverse(bvh_a.root, bvh_b.root)
+    return pairs
+
+
+def self_candidate_pairs(bvh: BVH) -> List[Tuple[int, int]]:
+    """Broad-phase candidate pairs within one mesh (self-collision)."""
+    pairs: List[Tuple[int, int]] = []
+
+    def traverse(node: Optional[BVHNode]) -> None:
+        if node is None or node.triangles is not None:
+            return
+        traverse(node.left)
+        traverse(node.right)
+        _leaf_pairs(node.left, node.right)
+
+    def _leaf_pairs(na: Optional[BVHNode], nb: Optional[BVHNode]) -> None:
+        if na is None or nb is None:
+            return
+        if not _aabb_overlap(na.lo, na.hi, nb.lo, nb.hi):
+            return
+        if na.triangles is not None and nb.triangles is not None:
+            for ti in na.triangles:
+                for tj in nb.triangles:
+                    pairs.append((int(ti), int(tj)))
+        elif na.triangles is not None:
+            _leaf_pairs(na, nb.left)
+            _leaf_pairs(na, nb.right)
+        elif nb.triangles is not None:
+            _leaf_pairs(na.left, nb)
+            _leaf_pairs(na.right, nb)
+        else:
+            _leaf_pairs(na.left, nb.left)
+            _leaf_pairs(na.left, nb.right)
+            _leaf_pairs(na.right, nb.left)
+            _leaf_pairs(na.right, nb.right)
+
+    traverse(bvh.root)
+    return pairs
+
+
+def _aabb_overlap(
+    lo1: Vector3, hi1: Vector3, lo2: Vector3, hi2: Vector3
+) -> bool:
+    return bool(
+        np.all(lo1 <= hi2) and np.all(lo2 <= hi1)
+    )
+
+
+def _aabb_ray_interval(
+    origin: Vector3, direction: Vector3, lo: Vector3, hi: Vector3
+):
+    """Slab-method ray/AABB intersection interval, or ``None`` if no hit."""
+    tmin = -np.inf
+    tmax = np.inf
+    for i in range(3):
+        if direction[i] == 0.0:
+            if origin[i] < lo[i] or origin[i] > hi[i]:
+                return None
+        else:
+            inv = 1.0 / direction[i]
+            t1 = (lo[i] - origin[i]) * inv
+            t2 = (hi[i] - origin[i]) * inv
+            tmin = max(tmin, min(t1, t2))
+            tmax = min(tmax, max(t1, t2))
+            if tmin > tmax:
+                return None
+    if tmax < 0.0:
+        return None
+    return (tmin, tmax)
