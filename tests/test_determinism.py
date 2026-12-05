@@ -1,8 +1,19 @@
-from drapegauge.pipeline import dress_and_inspect
+from button_studio.pipeline import dress_and_inspect
 
 #: Frozen expected digest of the default dress-and-inspect report. Bumping
 #: this is a deliberate reproducibility-contract change (see ADR.md §6).
-FROZEN_DIGEST = "376c8d8f044f314d08835373cfb4a09f942a8d49aba71fb7da0e1a134b8d0bcc"
+#:
+#: Deliberate bump (was 376c8d8f044f314d08835373cfb4a09f942a8d49aba71fb7da0e1a134b8d0bcc):
+#: the mannequin's Catmull-Rom endpoint derivatives were corrected (hem/neck
+#: profile), changing the body geometry hash, and the sign fallback became
+#: authoritative winding membership, correcting tie samples. The new output
+#: was validated independently before freezing: garment vertices equal an
+#: independent area-weighted-normal offset of the body band (atol 1e-15 m);
+#: vertex-sample clearance matches an independent meridian-profile distance
+#: within 0.0034 mm (faceting, correct direction); region labels match the
+#: source body vertices (hip/waist/bust); GLB readback reproduces positions,
+#: indices, and ease-blue colours exactly.
+FROZEN_DIGEST = "d8e6572ba4c2a07ea49a26cfe2826351d479b156b268f3a965b9ecd6774d4285"
 
 WALL_TIME = "2026-12-05T00:00:00+00:00"
 

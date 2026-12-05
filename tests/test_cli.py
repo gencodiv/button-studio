@@ -12,7 +12,7 @@ def _run(*args, cwd=None):
     env = dict(os.environ)
     env["PYTHONPATH"] = SRC + os.pathsep + env.get("PYTHONPATH", "")
     return subprocess.run(
-        [sys.executable, "-m", "drapegauge", *args],
+        [sys.executable, "-m", "button_studio", *args],
         cwd=cwd or REPO,
         env=env,
         capture_output=True,

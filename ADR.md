@@ -2,7 +2,7 @@
 
 - **Status:** Accepted
 - **Date:** 2026-12-05
-- **Scope:** DrapeGauge — an English-language, open-source 3D garment-fitting
+- **Scope:** Button Studio — an English-language, open-source 3D garment-fitting
   measurement tool. This record fixes the fitting/clearance architecture and
   its definitions, and the public primary sources that informed them.
 
@@ -10,7 +10,7 @@
 
 ## 1. Context
 
-DrapeGauge must answer one question reproducibly: **does a given garment fit
+Button Studio must answer one question reproducibly: **does a given garment fit
 a given body, and by how much?** "Fit" here means *clearance* (the garment
 floats over the body, i.e. ease) and *penetration* (the garment sinks into the
 body). It is a *measurement* problem, not a cloth-simulation problem.
@@ -37,7 +37,7 @@ drape meter — rather than claiming absolute fit/clearance from a solver:
 
 The common thread: solvers are validated for *relative* drape on calibrated
 fabrics, and their numeric output is bounded by parameter and mesh accuracy.
-DrapeGauge therefore does not derive fit from a solver.
+Button Studio therefore does not derive fit from a solver.
 
 **Fit/clearance is a pure geometry measurement.** Whether a mesh floats or
 penetrates a body is a signed-distance question. A closed, outward-oriented
@@ -45,7 +45,7 @@ body surface defines a signed field: outside is positive, inside is negative.
 This can be computed deterministically in-process with no GPU, no dynamics,
 and no fabric parameters. Prior art uses distance fields for garments
 explicitly — DrapeNet (De Luigi et al., CVPR 2023) models garments as
-unsigned distance fields — but DrapeGauge needs a *signed* field against a
+unsigned distance fields — but Button Studio needs a *signed* field against a
 closed body, which is what distinguishes ease from penetration.
 
 ## 2. Decision drivers
@@ -111,7 +111,8 @@ accepted only after the independent gauge passes it.
 
 ### 5.1 Synthetic body mesh
 
-A closed (watertight) triangular manifold `body = {V, F, region}` with:
+A **single connected**, closed (watertight) triangular 2-manifold
+`body = {V, F, region}` without self-intersections, with:
 
 * `V` in **metres**, axes `y up, +z front` (glTF-native).
 * `F` triangles with a **consistent outward orientation**.
@@ -121,6 +122,23 @@ A closed (watertight) triangular manifold `body = {V, F, region}` with:
 The gauge accepts a body only if it satisfies the contract and is
 hash-bound (referenced by the SHA-256 of its geometry bytes).
 
+**Component and vertex-link contract.** Faces must be edge-connected into a
+single component, and the link of every vertex (the polygon of edges opposite
+it in its incident faces) must be a single cycle. Disconnected components —
+disjoint, nested, or overlapping shells — and pinched vertices (shells
+touching at one vertex, whose link is two disjoint cycles) are refused. The
+sign tests assume one outward-oriented volume: an inward or nested component
+breaks them even when the aggregate signed volume is positive. With one
+connected component, the aggregate outward-volume check is exactly the
+per-component orientation check.
+
+**Scale and degeneracy contract.** Coordinates are metres; validation is
+scale-invariant (no rescaling, no absolute size bound). A triangle is
+degenerate if its area-normal is zero, or at or below `1e-30` m² — the
+absolute determinant guard under which the exact segment/ray intersection
+tests can no longer see the triangle. Such triangles are refused at
+validation time rather than silently corrupting later measurements.
+
 ### 5.2 Synthetic garment mesh
 
 An **open** triangular mesh (cut at hems/cuffs/neck). The garment is never
@@ -129,7 +147,7 @@ field.
 
 ### 5.3 "Fitting" — two senses, kept separate
 
-1. **Body fitting** = choosing the body's anthropometry. In DrapeGauge the
+1. **Body fitting** = choosing the body's anthropometry. In Button Studio the
    body is a deterministic synthetic fixture; it is not a per-run optimisation.
 2. **Garment fitting** = the *measurement* of how the dressed garment relates
    to the body: clearance, ease, contact, penetration. This is the gauge's
@@ -153,9 +171,25 @@ field.
    `sdf > 0` ⇔ outside. **Primary sign test:** for a closed, consistently
    outward-oriented body, `sign = sign( dot(p − q, n(q)) )` where `q` is the
    closest surface point and `n(q)` its outward normal. **Fallback
-   verification:** a ray-parity test confirms the sign at ambiguous points
-   (closest point on an edge/vertex, where a single face normal is not
-   authoritative). A disagreement is reported, never silently averaged.
+   verification:** a winding-number membership test (sum of signed solid
+   angles of all body triangles; ±4π inside, 0 outside) checks the sign at
+   ambiguous points (closest point on an edge/vertex, where a single face
+   normal is not authoritative). Unlike ray-crossing parity it is continuous
+   across shared edges and vertices — no boundary counting rules that
+   double-count or miss shared-edge hits, no majority vote that symmetric
+   queries can defeat. **Authoritative sign:** for a valid closed body,
+   membership wins: when the fallback disagrees with the primary test
+   (possible at sharp vertices where several faces tie as closest), the
+   returned distance carries the membership sign and the disagreement is
+   flagged (`ambiguous`) as a diagnostic — surfaced, never silently
+   averaged, in both the single-point and batch APIs. When the primary test
+   is *inconclusive* at a non-zero distance (`dot == 0`, e.g. the offset is
+   tangent to the returned face at a vertex/edge tie), the fallback decides
+   the sign; zero is reserved for genuine contact, so a positive true
+   distance is never reported as zero. With the fallback disabled
+   (`fallback="never"`), an inconclusive primary test is flagged ambiguous
+   rather than reported as contact, and sharp-vertex ties can carry the
+   wrong sign.
 4. **Garment samples.** Clearance is evaluated at garment vertices **plus** a
    fixed per-face barycentric sample, so it is measured across faces, not only
    at vertices.
@@ -172,19 +206,25 @@ happens exactly once, at the boundary.
 ### 5.7 Invalid geometry (fail-closed)
 
 Refused (never repaired silently): non-finite coordinates; degenerate
-triangles; non-manifold edges (an edge shared by more than two faces);
-inconsistent orientation; an open body; a garment–body intersection; a
-garment self-intersection; garment vertices outside the body AABB grown by a
-fixed margin.
+triangles (zero area, or at or below the intersection guard); non-manifold
+edges (an edge shared by more than two faces); non-manifold vertex links
+(pinched vertices); inconsistent orientation; an open body; a disconnected
+body (disjoint, nested, or overlapping shells); a self-intersecting body
+(exact triangle–triangle test; pairs sharing a vertex or edge are tested for
+intersection *beyond* the shared simplex, not exempted); a garment–body
+intersection; a garment self-intersection; garment vertices outside the body
+AABB grown by a fixed margin.
 
 ## 6. Acceptance gates (versioned)
 
-The acceptance is a frozen, versioned gate set (`drapegauge-gates/v1`):
+The acceptance is a frozen, versioned gate set (`button-studio-gates/v1`):
 
 1. `body_garment_intersecting_triangles == 0` — exact triangle-triangle
    intersection (Möller 1997, float64, no epsilon), candidate search by an
    independent bounding-volume hierarchy.
-2. `garment_self_intersecting_triangles == 0` — shared-vertex pairs excluded.
+2. `garment_self_intersecting_triangles == 0` — pairs sharing a vertex or
+   edge are tested for intersection beyond the shared simplex (coplanar
+   overlap area; edge piercings for vertex-sharing pairs), not exempted.
 3. `min_clearance_mm >= 0` — no garment sample may have `sdf < 0`.
 4. `non_finite_coordinates == 0`.
 5. `vertices_outside_body_box == 0` — body AABB grown by 0.5 m.
@@ -233,7 +273,7 @@ face-interior sample is enabled.
 * De Luigi, L., Li, R., Guillard, B., Salzmann, M., Fua, P. — "DrapeNet:
   Garment Generation and Self-Supervised Draping", *CVPR 2023*, pp. 1451–1460.
   arXiv [2211.11277](https://arxiv.org/abs/2211.11277). Precedent for
-  representing garments as (unsigned) distance fields; DrapeGauge uses a
+  representing garments as (unsigned) distance fields; Button Studio uses a
   *signed* field against a closed body instead.
 * Ericson, C. — *Real-Time Collision Detection*, Morgan Kaufmann, 2004.
   Source of the point-to-triangle closest-point method and bounding-volume
@@ -269,3 +309,16 @@ face-interior sample is enabled.
 * ISO 9073-9:2008 — *Textiles — Test methods for nonwovens — Part 9:
   Determination of drape coefficient.* The standardised drape-coefficient
   target used by the calibration literature above.
+* Van Oosterom, A., Strackee, J. — "The Solid Angle of a Plane Triangle",
+  *IEEE Transactions on Biomedical Engineering* BME-30(2):125–126, 1983.
+  DOI [10.1109/TBME.1983.325242](https://doi.org/10.1109/TBME.1983.325242).
+  The closed-form triangle solid angle summed by the winding-number
+  membership fallback; its continuity across shared edges/vertices is what
+  makes the sign robust where ray-crossing parity double-counts or misses.
+* Jacobson, A., Kavan, L., Sorkine-Hornung, O. — "Robust Inside-Out
+  Segmentation using Generalized Winding Numbers", *ACM Transactions on
+  Graphics* 32(4) (SIGGRAPH 2013). DOI
+  [10.1145/2461912.2461916](https://doi.org/10.1145/2461912.2461916).
+  Precedent for the winding number as a robust inside/outside membership
+  test; here it is authoritative over the local normal test at ambiguous
+  closest points.

@@ -1,6 +1,6 @@
-"""Explicit unit conventions for DrapeGauge.
+"""Explicit unit conventions for Button Studio.
 
-Every measurement in DrapeGauge carries an explicit unit. There are no silent
+Every measurement in Button Studio carries an explicit unit. There are no silent
 conversions: values are converted exactly once, at the public boundary.
 
 Conventions (see ``ADR.md``, "Units"):

@@ -3,7 +3,7 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "drapegauge"
+name = "button-studio"
 version = "0.1.0"
 description = "Deterministic signed-distance gauge for 3D garment fitting: dress-and-inspect with clearance, contact, and penetration measurement."
 readme = "README.md"
@@ -19,11 +19,14 @@ classifiers = [
 ]
 dependencies = ["numpy>=1.22"]
 
+[project.urls]
+Repository = "https://github.com/gencodiv/button-studio"
+
 [project.optional-dependencies]
 test = ["pytest>=7"]
 
 [project.scripts]
-drapegauge = "drapegauge.cli:main"
+button-studio = "button_studio.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

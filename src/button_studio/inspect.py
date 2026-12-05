@@ -15,7 +15,13 @@ from typing import Dict, List, Optional, Tuple
 import numpy as np
 
 from .gates import DEFAULT_GATES, GateSet, evaluate
-from .geometry import BVH, candidate_triangle_pairs, self_candidate_pairs, tri_tri_intersect
+from .geometry import (
+    BVH,
+    adjacent_tri_tri_improper,
+    candidate_triangle_pairs,
+    self_candidate_pairs,
+    tri_tri_intersect,
+)
 from .mesh import Mesh
 from .sdf import SignedDistanceField
 from .units import GEOMETRIC_TOLERANCE_M, m_to_mm
@@ -132,7 +138,7 @@ def inspect(
     sdf_vals = np.empty(points.shape[0], dtype=np.float64)
     disagreements: List[int] = []
     for i in range(points.shape[0]):
-        r = sdf.signed_distance(points[i], parity="auto")
+        r = sdf.signed_distance(points[i], fallback="auto")
         sdf_vals[i] = r.distance
         if r.ambiguous:
             disagreements.append(i)
@@ -205,11 +211,15 @@ def _self_intersecting_pairs(garment, bvh):
     for i, j in pairs:
         if i == j:
             continue
-        # Exclude pairs sharing a vertex.
-        if len(set(f[i].tolist()) & set(f[j].tolist())) > 0:
-            continue
+        shared = set(f[i].tolist()) & set(f[j].tolist())
         a, b, c = (v[f[i, k]] for k in range(3))
         d, e, f_ = (v[f[j, k]] for k in range(3))
-        if tri_tri_intersect(a, b, c, d, e, f_):
+        if not shared:
+            improper = tri_tri_intersect(a, b, c, d, e, f_)
+        else:
+            # Adjacent pairs: intersection beyond the shared simplex only.
+            sv = v[min(shared)] if len(shared) == 1 else None
+            improper = adjacent_tri_tri_improper(a, b, c, d, e, f_, len(shared), sv)
+        if improper:
             hits.append((int(i), int(j)))
     return hits

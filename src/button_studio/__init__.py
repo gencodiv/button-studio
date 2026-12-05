@@ -1,6 +1,6 @@
-"""DrapeGauge — a deterministic signed-distance gauge for 3D garment fitting.
+"""Button Studio — a deterministic signed-distance gauge for 3D garment fitting.
 
-DrapeGauge answers one question reproducibly: *does a given garment fit a
+Button Studio answers one question reproducibly: *does a given garment fit a
 given body, and by how much?* "Fit" is a pure geometry measurement — the
 signed distance from a closed body surface to a garment surface (positive =
 ease, zero = contact, negative = penetration) — computed in-process with

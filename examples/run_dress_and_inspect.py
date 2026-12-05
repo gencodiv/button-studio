@@ -8,7 +8,7 @@ Writes ``report.json`` and ``dress.glb`` and prints the clearance summary.
 
 import sys
 
-from drapegauge import GarmentSpec, InspectConfig, dress_and_inspect, make_mannequin
+from button_studio import GarmentSpec, InspectConfig, dress_and_inspect, make_mannequin
 
 out_dir = sys.argv[1] if len(sys.argv) > 1 else "example-out"
 

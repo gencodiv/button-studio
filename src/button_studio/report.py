@@ -20,7 +20,7 @@ from .inspect import InspectionResult
 from .mesh import Mesh
 from .units import m_to_mm
 
-SCHEMA_VERSION = "drapegauge-report/1"
+SCHEMA_VERSION = "button-studio-report/1"
 
 
 def _det_hash(obj: Any) -> str:

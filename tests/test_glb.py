@@ -1,9 +1,9 @@
 import numpy as np
 
-from drapegauge.body import make_mannequin
-from drapegauge.garment import GarmentSpec, build_garment
-from drapegauge.glb import clearance_to_color, read_glb, write_glb
-from drapegauge.inspect import inspect
+from button_studio.body import make_mannequin
+from button_studio.garment import GarmentSpec, build_garment
+from button_studio.glb import clearance_to_color, read_glb, write_glb
+from button_studio.inspect import inspect
 
 
 def test_clearance_color_ramp_signs():

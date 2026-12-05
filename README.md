@@ -1,8 +1,9 @@
-# DrapeGauge
+# Button Studio
 
-A deterministic signed-distance gauge for 3D garment fitting.
+Fit and inspect synthetic 3D garments with a deterministic signed-distance
+gauge.
 
-DrapeGauge answers one question reproducibly: **does a given garment fit a
+Button Studio answers one question reproducibly: **does a given garment fit a
 given body, and by how much?** "Fit" is a pure geometry measurement — the
 *signed distance* from a closed body surface to a garment surface:
 
@@ -10,11 +11,25 @@ given body, and by how much?** "Fit" is a pure geometry measurement — the
 * `sdf = 0` → **contact** (the garment touches the body),
 * `sdf < 0` → **penetration** (the garment sinks into the body).
 
-It is computed in-process with `numpy`, with no GPU, no cloth solver, and no
-fabric parameters. The measurement is deterministic: the same inputs produce
-the same numbers on any machine.
+It is computed in-process with `numpy`: no GPU, no cloth solver, and no fabric
+parameters. The measurement is deterministic — the same inputs produce the
+same numbers on any machine.
 
-See [`ADR.md`](ADR.md) for the design rationale and the public primary sources.
+## Status
+
+**Pre-release.** There is no PyPI package or GitHub release yet; install from
+source as shown below.
+
+* The measurement **baseline** (gauge, fail-closed body contract, synthetic
+  mannequin) is [PR #1](https://github.com/gencodiv/button-studio/pull/1).
+* This branch adds the runnable **dress-and-inspect pipeline** — garment
+  placement, clearance/contact/penetration reporting, per-region report,
+  `.glb` export with a clearance colour map, and the `button-studio` CLI —
+  stacked on the baseline in
+  [PR #2](https://github.com/gencodiv/button-studio/pull/2).
+
+The project was previously named DrapeGauge. The install name is now
+`button-studio` and the Python import name is `button_studio`.
 
 ## What it ships
 
@@ -23,7 +38,8 @@ A real, runnable **dress-and-inspect** pipeline:
 1. **Resolve body** — a synthetic, deterministic dress-form mannequin (a
    surface of revolution, closed and outward-oriented by construction), or an
    analytic sphere/box for tests. Bodies are validated *fail-closed*: an open,
-   non-manifold, degenerate, inverted, or non-finite body is refused, never
+   non-manifold (edges or vertex links), degenerate, inverted, disconnected,
+   pinched, self-intersecting, or non-finite body is refused, never
    "repaired".
 2. **Build garment** — a height band of the body offset outward by an explicit
    ease (metres internally, millimetres at the boundary).
@@ -34,48 +50,60 @@ A real, runnable **dress-and-inspect** pipeline:
    * **Collision guarantees** (exact, sampling-independent):
      `body_garment_intersecting_triangles` and
      `garment_self_intersecting_triangles` (Möller 1997 triangle-triangle
-     intersection, float64, no epsilon).
+     intersection, float64; adjacent pairs are tested for intersection
+     *beyond* their shared vertex/edge, not exempted).
    * **Sampled measurements**: signed clearance at garment vertices **plus**
-     per-face barycentric samples, reported as `min/p5/p50/p95/max` and
-     region-masked.
+     per-face centroids, reported as `min/p5/p50/p95/max` and region-masked.
+     The sign is the primary normal test checked against winding-number
+     membership; membership is authoritative, and disagreements are reported
+     as `sign_disagreement_samples`.
 5. **Export** — a binary glTF 2.0 (`.glb`) with a `COLOR_0` clearance map
    (blue = ease, white = contact, red = penetration) on the garment, plus a
    machine- and human-readable `report.json` with a deterministic digest.
 6. **Assert** — a reproducibility contract (the digest is stable across runs
-   and platforms).
+   and platforms; a frozen expected digest is asserted in the tests).
+
+The baseline instrument underneath: `SignedDistanceField` (exact
+point-to-triangle magnitude; winding-number membership fallback; zero
+reserved for genuine contact), `validate_body` / `validate_garment`,
+`make_mannequin`, `Mesh` (float64, metres, `y up, +z front`, SHA-256 content
+hash), exact triangle–triangle intersection and a deterministic BVH.
 
 ## Install
 
-Requires Python ≥ 3.9 and `numpy`.
+Requires Python ≥ 3.9 and `numpy` ≥ 1.22. CI runs the suite on Python 3.11
+and 3.12, and smoke-tests the built wheel.
 
 ```bash
 python -m venv .venv && . .venv/bin/activate
 pip install .
-drapegauge --version
+button-studio --version
 ```
 
-For development:
+For a clean development install (editable, with test dependencies):
 
 ```bash
 pip install -e '.[test]'
-pytest
+pytest -q
 ```
 
 ## Quick start
 
 ```bash
 # Default dress-and-inspect (12 mm ease over the mannequin's hip→bust band):
-drapegauge dress-and-inspect --out out
+button-studio dress-and-inspect --out out
 ```
 
 This writes `out/report.json` and `out/dress.glb` and prints a summary:
 
 ```
 verdict: PASS
-clearance (mm): min=11.9712 p5=11.9724 p50=11.9747 p95=12.0000 max=12.0000
+clearance (mm): min=11.9712 p5=11.9720 p50=11.9744 p95=12.0000 max=12.0000
 region clearance (mm):
-  hem      ...
-digest: 376c8d8f044f314d08835373cfb4a09f942a8d49aba71fb7da0e1a134b8d0bcc
+  hip      min= 11.9712 p50= 11.9746 max= 12.0000
+  waist    min= 11.9714 p50= 11.9743 max= 12.0000
+  bust     min= 11.9730 p50= 11.9740 max= 12.0000
+digest: d8e6572ba4c2a07ea49a26cfe2826351d479b156b268f3a965b9ecd6774d4285
 outputs: out/report.json, out/dress.glb
 ```
 
@@ -86,19 +114,19 @@ A **contact** placement (zero ease) and a **penetrating** placement (negative
 ease) are one flag away:
 
 ```bash
-drapegauge dress-and-inspect --ease-mm 0    --out out-contact
-drapegauge dress-and-inspect --ease-mm -5   --out out-penetrate
+button-studio dress-and-inspect --ease-mm 0    --out out-contact
+button-studio dress-and-inspect --ease-mm -5   --out out-penetrate
 ```
 
 > Contact (`ease = 0`) is a boundary state: the clearance measurement reports
 > `0`, but the exact intersection gate flags the coincident surfaces — by
 > design, a "fit" requires strictly positive ease. A penetrating placement
-> fails the `min_clearance` gate.
+> fails the `min_clearance` gate and exits non-zero.
 
 ## Python API
 
 ```python
-from drapegauge import make_mannequin, GarmentSpec, InspectConfig, dress_and_inspect
+from button_studio import make_mannequin, GarmentSpec, InspectConfig, dress_and_inspect
 
 out = dress_and_inspect("out", body=make_mannequin(),
                         spec=GarmentSpec(ease_mm=12.0),
@@ -108,14 +136,30 @@ print(out.result.region_report())
 print(out.result.classification_counts())
 ```
 
+The baseline gauge alone:
+
+```python
+from button_studio import SignedDistanceField, make_mannequin, validate_body
+
+body = make_mannequin()
+validate_body(body)                 # raises ValidationError on any contract violation
+sdf = SignedDistanceField(body)
+
+# A point at bust height, 300 mm out along +z (the surface there is ~137 mm
+# out), so the point floats ~163 mm clear of the body:
+print(sdf.signed_distance([0.0, 1.15, 0.30]).distance)   # +0.16266... (metres)
+# A point on the axis inside the body is penetration:
+print(sdf.signed_distance([0.0, 0.9, 0.0]).distance)     # -0.11647... (metres)
+```
+
 ## CLI reference
 
 ```
-drapegauge dress-and-inspect [--out DIR] [--ease-mm MM]
-                             [--y-min-mm MM] [--y-max-mm MM]
-                             [--face-samples {centroid,none}] [--body mannequin]
+button-studio dress-and-inspect [--out DIR] [--ease-mm MM]
+                                [--y-min-mm MM] [--y-max-mm MM]
+                                [--face-samples {centroid,none}] [--body mannequin]
 
-drapegauge validate-body <mesh.json>
+button-studio validate-body <mesh.json>
 ```
 
 `validate-body` reads a minimal JSON mesh `{"vertices": [[x,y,z],...],
@@ -125,7 +169,7 @@ rejection.
 
 ## Units and scale
 
-One convention, no silent conversions (see `ADR.md` § "Units"):
+One convention, no silent conversions (see [`ADR.md`](ADR.md), "Units"):
 
 | Quantity | Unit |
 | --- | --- |
@@ -135,6 +179,27 @@ One convention, no silent conversions (see `ADR.md` § "Units"):
 
 Every stored value carries its unit in `report.json`; conversion happens
 exactly once, at the boundary.
+
+## Tolerances
+
+Distances are measured against the **faceted mesh**, not a smooth profile.
+The tolerances used and verified by the suite:
+
+| Comparison | Tolerance |
+| --- | --- |
+| Box queries vs closed-form `box_sdf` (incl. face/edge/corner ties and contact) | 1e-12 m |
+| Mannequin ring radii vs independent Catmull-Rom evaluation of the control table | 1e-12 m |
+| Neck SDF queries vs independent capped-profile meridian minimum (48×48 mesh) | 2 mm (ring/chord discretisation) |
+| README gauge example vs independent profile evaluation at bust height | 0.001 mm |
+| Sphere mesh vs analytic `sphere_sdf` (128×64 mesh) | 5 mm |
+| Default-fixture vertex clearance vs independent meridian-profile distance | 0.0034 mm observed (faceting) |
+| Contact classification in reports | \|sdf\| ≤ 1e-9 m snapped to 0 |
+
+The core SDF returns exactly `0` only when the query point lies on the
+surface. Exact intersection tests run in float64 with no epsilon for
+non-adjacent pairs; adjacent pairs (sharing a vertex or edge) use relative
+`1e-12` coplanarity/transversality guards — below that, configurations are
+numerically indistinguishable from touching at the shared simplex.
 
 ## Guarantees vs. sampling (read this before trusting a number)
 
@@ -155,13 +220,15 @@ exactly once, at the boundary.
 ## Testing and tolerance
 
 `tests/` covers analytic positive, contact, and penetration cases against
-closed-form shapes (sphere/box), the vertex-vs-collision-gate crossing case,
-invalid-body rejection, determinism of the report digest, and GLB read-back.
-Geometric tolerance is stated explicitly: the mesh-based signed distance is
-compared against the analytic closed form within a documented tolerance
-(`REPORT_TOLERANCE_MM`). Image hashes are deliberately avoided — the visual
-export is a vertex-coloured `.glb`, and tests read the geometry *back* rather
-than hashing pixels.
+closed-form shapes (sphere/box), tangential vertex/edge ties and a fixed box
+lattice in both the single-point and batch APIs, coarse-sphere sharp-vertex
+membership, the vertex-vs-collision-gate crossing case, invalid-body rejection
+(including pinched vertex links, disconnected/nested/overlapping shells, and
+faces crossing beyond a shared vertex), determinism of the report digest
+against a frozen expected value, and GLB read-back. Geometric tolerances are
+stated explicitly above and in the tests. Image hashes are deliberately
+avoided — the visual export is a vertex-coloured `.glb`, and tests read the
+geometry *back* rather than hashing pixels.
 
 ## Limitations
 
@@ -172,6 +239,12 @@ than hashing pixels.
   makes no claim about soft-tissue deformation.
 * Clearance is a *measurement over samples*; only the intersection gates are
   exact guarantees (see above).
+
+## Design rationale
+
+See [`ADR.md`](ADR.md) for the architecture decision (gauge-first, not
+solver-first), the normative contracts, and the verified public primary
+sources.
 
 ## License
 

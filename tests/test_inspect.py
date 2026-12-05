@@ -1,10 +1,10 @@
 import numpy as np
 
-from drapegauge.analytic import make_sphere, sphere_sdf
-from drapegauge.body import make_mannequin
-from drapegauge.garment import GarmentSpec, build_garment
-from drapegauge.inspect import InspectConfig, inspect
-from drapegauge.mesh import Mesh
+from button_studio.analytic import make_sphere, sphere_sdf
+from button_studio.body import make_mannequin
+from button_studio.garment import GarmentSpec, build_garment
+from button_studio.inspect import InspectConfig, inspect
+from button_studio.mesh import Mesh
 
 
 def test_ease_is_positive_and_approx_ease():
@@ -84,7 +84,7 @@ def test_crossing_away_from_vertices_distinguishes_sampling_from_guarantee():
 def test_crossing_vertices_are_outside_and_centroid_inside():
     body = make_sphere(radius=1.0, n_phi=64, n_theta=32)
     tri = _crossing_triangle()
-    from drapegauge.sdf import SignedDistanceField
+    from button_studio.sdf import SignedDistanceField
 
     sdf = SignedDistanceField(body)
     for v in tri:

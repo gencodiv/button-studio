@@ -1,4 +1,4 @@
-"""Command-line interface for DrapeGauge."""
+"""Command-line interface for Button Studio."""
 
 from __future__ import annotations
 
@@ -72,10 +72,10 @@ def cmd_validate_body(args: argparse.Namespace) -> int:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="drapegauge",
+        prog="button-studio",
         description="Deterministic signed-distance gauge for 3D garment fitting.",
     )
-    parser.add_argument("--version", action="version", version=f"drapegauge {__version__}")
+    parser.add_argument("--version", action="version", version=f"button-studio {__version__}")
     sub = parser.add_subparsers(dest="command", required=True)
 
     di = sub.add_parser("dress-and-inspect", help="run the dress-and-inspect pipeline")

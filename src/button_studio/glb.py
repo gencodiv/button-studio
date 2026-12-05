@@ -79,7 +79,7 @@ def _build_glb(primitives: List[_Primitive]) -> bytes:
     # Lay out the BIN chunk.
     bin_parts: List[bytes] = []
     json_chunks = {
-        "asset": {"version": "2.0", "generator": "drapegauge"},
+        "asset": {"version": "2.0", "generator": "button-studio"},
         "scene": 0,
         "scenes": [{"nodes": list(range(len(primitives)))}],
         "nodes": [],
@@ -197,7 +197,7 @@ def _vec3_accessor(buffer_view: int, count: int) -> dict:
 
 
 def read_glb(path: str) -> Dict[str, Dict[str, Optional[np.ndarray]]]:
-    """Parse a DrapeGauge GLB and return per-mesh positions/indices/colors."""
+    """Parse a Button Studio GLB and return per-mesh positions/indices/colors."""
     with open(path, "rb") as fh:
         data = fh.read()
 

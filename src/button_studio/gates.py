@@ -29,7 +29,7 @@ from typing import List, Tuple
 
 @dataclass(frozen=True)
 class GateSet:
-    version: str = "drapegauge-gates/v1"
+    version: str = "button-studio-gates/v1"
     #: Max garment self-intersecting triangle pairs (excluding shared vertices).
     cloth_cloth_intersecting_pairs: int = 0
     #: Max body-garment intersecting triangle pairs.
