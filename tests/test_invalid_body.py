@@ -86,7 +86,7 @@ def test_inward_separate_component_rejected():
 
 def test_nested_outward_shells_rejected():
     # Both shells outward: the inner one is not a cavity (a cavity would need
-    # inward orientation), and nested shells break ray parity.
+    # inward orientation), and nested shells break membership sign tests.
     box = make_box((1.0, 1.0, 1.0))
     nested = Mesh(
         vertices=np.vstack([box.vertices * 2.0, box.vertices * 0.5]),
@@ -149,15 +149,77 @@ def test_embedded_torus_accepted():
 def test_scale_invariant_validation_and_below_guard_degeneracy():
     box = make_box((1.0, 1.0, 1.0))
     # Uniform scale is a valid body: validation is scale-invariant (metres,
-    # no rescaling). 1e-12 m half-extents stay far above the ray-parity guard.
+    # no rescaling). 1e-12 m half-extents stay far above the intersection guard.
     tiny = Mesh(box.vertices * 1e-12, box.faces, name="tiny")
     validate_body(tiny)
-    # At or below the guard (area-normal <= 1e-30 m^2) the parity fallback
-    # cannot see the triangles: refused as degenerate, fail-closed.
+    # At or below the guard (area-normal <= 1e-30 m^2) the exact segment/ray
+    # tests cannot see the triangles: refused as degenerate, fail-closed.
     micro = Mesh(box.vertices * 1e-16, box.faces, name="micro")
     with pytest.raises(ValidationError) as exc:
         validate_body(micro)
     assert "degenerate" in str(exc.value)
+
+
+def test_nested_tetrahedra_touching_at_vertex_rejected():
+    # Review case: two outward tetrahedra sharing exactly one vertex (the
+    # inner one nested in the outer). Each shell is closed and outward, and
+    # vertex-based connectivity would call them one component, but the shared
+    # vertex is pinched (its link is two disjoint cycles) -> non-manifold.
+    T = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]], dtype=np.float64)
+    TF = np.array([[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]], dtype=np.int64)
+    V = np.vstack([T, T[1:] * 0.4 + 0.02])
+    F = np.vstack([TF, np.where(TF == 0, 0, TF + 3)])
+    with pytest.raises(ValidationError) as exc:
+        validate_body(Mesh(V, F, name="nested-pinched"))
+    assert "vertex link" in str(exc.value)
+
+
+def test_tetrahedra_touching_at_vertex_rejected():
+    # Non-nested variant: two outward tetrahedra touching only at the origin
+    # (one in the positive octant, one in the negative). Still a pinched,
+    # non-manifold vertex.
+    T = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]], dtype=np.float64)
+    TF = np.array([[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]], dtype=np.int64)
+    V = np.vstack([T, -T[1:]])
+    F = np.vstack([TF, np.where(TF == 0, 0, TF + 3)[:, ::-1]])
+    with pytest.raises(ValidationError) as exc:
+        validate_body(Mesh(V, F, name="touching-pinched"))
+    assert "vertex link" in str(exc.value)
+
+
+@pytest.mark.parametrize("scale", [1.0, 1e-11, 1e-12])
+def test_folded_bipyramid_shared_vertex_crossing_rejected(scale):
+    # Review case: faces (1,2,3) and (0,2,4) share vertex 2 but intersect at
+    # (0.5, 1.25, 0.25), interior to both. Sharing a vertex must not exempt
+    # a pair from the self-intersection test — at any scale. The segment
+    # determinant scales as scale^3, so an absolute guard silently accepted
+    # this mesh at 1e-11 and 1e-12.
+    V = np.array(
+        [(0, 0, 0), (2, 0, 0), (0, 2, 0), (0, 0, 2), (2, 2, 1)], dtype=np.float64
+    )
+    F = np.array(
+        [(0, 1, 3), (1, 2, 3), (2, 0, 3), (1, 0, 4), (2, 1, 4), (0, 2, 4)],
+        dtype=np.int64,
+    )
+    with pytest.raises(ValidationError) as exc:
+        validate_body(Mesh(V * scale, F, name=f"folded-bipyramid-{scale:g}"))
+    assert "self-intersecting" in str(exc.value)
+
+
+@pytest.mark.parametrize("scale", [1.0, 1e-11, 1e-12])
+def test_convex_bipyramid_accepted(scale):
+    # Positive control: a genuine convex bipyramid (apices on opposite sides
+    # of the base, projections inside the base triangle). All adjacent pairs
+    # touch exactly at their shared simplices — at any scale.
+    V = np.array(
+        [(0, 0, 0), (2, 0, 0), (1, 2, 0), (1, 0.7, 2), (1, 0.7, -2)],
+        dtype=np.float64,
+    )
+    F = np.array(
+        [(0, 1, 3), (1, 2, 3), (2, 0, 3), (1, 0, 4), (2, 1, 4), (0, 2, 4)],
+        dtype=np.int64,
+    )
+    validate_body(ensure_outward(Mesh(V * scale, F, name=f"convex-bipyramid-{scale:g}")))
 
 
 def test_garment_allows_open_but_rejects_nonmanifold():

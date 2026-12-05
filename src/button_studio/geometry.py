@@ -183,7 +183,9 @@ def _tri_tri_coplanar(
         d2x = q1[0] - q0[0]
         d2y = q1[1] - q0[1]
         denom = d1x * d2y - d1y * d2x
-        if abs(denom) < 1e-30:
+        # Relative parallelism guard: scale-invariant (an absolute guard
+        # would disable the test on small meshes).
+        if abs(denom) <= 1e-12 * float(np.hypot(d1x, d1y)) * float(np.hypot(d2x, d2y)):
             return False
         ex = q0[0] - p0[0]
         ey = q0[1] - p0[1]
@@ -286,6 +288,160 @@ def tri_tri_intersect(
     return _interval_overlap(iv1[0], iv1[1], iv2[0], iv2[1])
 
 
+def segment_triangle_intersect(
+    p0: Vector3, p1: Vector3, a: Vector3, b: Vector3, c: Vector3
+) -> Optional[np.ndarray]:
+    """Intersection point of the closed segment ``p0 -> p1`` with triangle
+    ``abc``, or ``None``.
+
+    Möller-Trumbore with ``t`` in ``[0, 1]``. A segment parallel to the
+    triangle plane to within float64 reliability (``|det|`` at or below
+    ``1e-12`` relative to ``‖direction‖ · ‖normal‖``) has no well-defined
+    piercing point and returns ``None``; coplanar overlap is decided by the
+    area test in :func:`adjacent_tri_tri_improper`. The guard is purely
+    relative — the determinant scales as the cube of the mesh scale here
+    (the direction is the segment vector, not a unit ray), so an absolute
+    guard would silently disable the test on small meshes. Without the
+    relative guard, a near-parallel segment through a shared vertex
+    amplifies representation noise into a spurious interior hit.
+    """
+    direction = p1 - p0
+    edge1 = b - a
+    edge2 = c - a
+    pvec = np.cross(direction, edge2)
+    det = float(np.dot(edge1, pvec))
+    scale = float(np.linalg.norm(direction)) * float(
+        np.linalg.norm(np.cross(edge1, edge2))
+    )
+    if abs(det) <= 1e-12 * scale:
+        return None
+    inv_det = 1.0 / det
+    tvec = p0 - a
+    u = float(np.dot(tvec, pvec)) * inv_det
+    if u < 0.0 or u > 1.0:
+        return None
+    qvec = np.cross(tvec, edge1)
+    v = float(np.dot(direction, qvec)) * inv_det
+    if v < 0.0 or u + v > 1.0:
+        return None
+    t = float(np.dot(edge2, qvec)) * inv_det
+    if t < 0.0 or t > 1.0:
+        return None
+    return p0 + t * direction
+
+
+def _coplanar_overlap_area(
+    a: Vector3, b: Vector3, c: Vector3, d: Vector3, e: Vector3, f: Vector3
+) -> float:
+    """Area of the 2D overlap of two coplanar triangles.
+
+    Projects onto the axis-aligned plane that maximises the triangle area,
+    clips triangle ``abc`` against the half-planes of ``def``
+    (Sutherland-Hodgman), and returns the shoelace area of the overlap
+    polygon. The shared simplex (vertex or edge) has zero area, so any
+    positive overlap is intersection beyond it.
+    """
+    n = np.cross(b - a, c - a)
+    axis = int(np.argmax(np.abs(n)))
+    ax = [i for i in range(3) if i != axis]
+
+    def proj(p: Vector3) -> Tuple[float, float]:
+        return (float(p[ax[0]]), float(p[ax[1]]))
+
+    A = [proj(a), proj(b), proj(c)]
+    B = [proj(d), proj(e), proj(f)]
+
+    def signed_area(poly) -> float:
+        return 0.5 * sum(
+            poly[i][0] * poly[(i + 1) % len(poly)][1]
+            - poly[(i + 1) % len(poly)][0] * poly[i][1]
+            for i in range(len(poly))
+        )
+
+    if signed_area(B) < 0.0:
+        B = B[::-1]
+
+    def clip(poly, q0, q1):
+        def side(pt):
+            return (q1[0] - q0[0]) * (pt[1] - q0[1]) - (q1[1] - q0[1]) * (pt[0] - q0[0])
+
+        out = []
+        for i in range(len(poly)):
+            s = poly[i]
+            t = poly[(i + 1) % len(poly)]
+            ss, ts = side(s), side(t)
+            if ss >= 0.0:
+                out.append(s)
+                if ts < 0.0:
+                    w = ss / (ss - ts)
+                    out.append((s[0] + w * (t[0] - s[0]), s[1] + w * (t[1] - s[1])))
+            elif ts >= 0.0:
+                w = ss / (ss - ts)
+                out.append((s[0] + w * (t[0] - s[0]), s[1] + w * (t[1] - s[1])))
+        return out
+
+    poly = A
+    for i in range(3):
+        poly = clip(poly, B[i], B[(i + 1) % 3])
+        if len(poly) < 3:
+            return 0.0
+    return abs(signed_area(poly))
+
+
+def adjacent_tri_tri_improper(
+    a: Vector3,
+    b: Vector3,
+    c: Vector3,
+    d: Vector3,
+    e: Vector3,
+    f: Vector3,
+    n_shared: int,
+    shared_vertex: Optional[Vector3] = None,
+) -> bool:
+    """Intersection test for triangles sharing ``n_shared`` vertices (1 or 2).
+
+    Returns ``True`` iff the intersection extends **beyond the shared
+    simplex** (the shared vertex or edge). Sharing a simplex is not by itself
+    an intersection: valid manifold neighbours touch exactly there.
+
+    * Coplanar pair: improper iff the 2D overlap has positive area (the
+      shared simplex has zero area).
+    * Non-coplanar pair sharing an edge: the intersection lies on the line of
+      the shared edge, and each triangle meets that line exactly in the shared
+      edge — always proper.
+    * Non-coplanar pair sharing one vertex: improper iff any edge of one
+      triangle meets the other triangle at a point other than the shared
+      vertex (the far endpoint of any intersection segment beyond the vertex
+      lies on such an edge).
+
+    Numerical contract: coplanarity is decided at relative ``sin <= 1e-12``
+    and segment piercings below relative ``1e-12`` transversality are treated
+    as touching — below float64 reliability such configurations are
+    indistinguishable from contact at the shared simplex.
+    """
+    n1 = np.cross(b - a, c - a)
+    n2 = np.cross(e - d, f - d)
+    l1 = float(np.linalg.norm(n1))
+    l2 = float(np.linalg.norm(n2))
+    sin_angle = float(np.linalg.norm(np.cross(n1, n2))) / (l1 * l2)
+    if sin_angle <= 1e-12:
+        area = _coplanar_overlap_area(a, b, c, d, e, f)
+        return area > 1e-12 * 0.5 * max(l1, l2)
+    if n_shared >= 2:
+        return False
+    scale = float(np.sqrt(max(l1, l2)))
+    tol = 1e-9 * scale
+    for p0, p1 in ((a, b), (b, c), (c, a)):
+        hit = segment_triangle_intersect(p0, p1, d, e, f)
+        if hit is not None and float(np.linalg.norm(hit - shared_vertex)) > tol:
+            return True
+    for p0, p1 in ((d, e), (e, f), (f, d)):
+        hit = segment_triangle_intersect(p0, p1, a, b, c)
+        if hit is not None and float(np.linalg.norm(hit - shared_vertex)) > tol:
+            return True
+    return False
+
+
 @dataclass
 class BVHNode:
     lo: np.ndarray  # lower corner of AABB (3,)
@@ -298,9 +454,9 @@ class BVHNode:
 class BVH:
     """A deterministic bounding-volume hierarchy over triangle centroids.
 
-    Split by the centroid median along the longest AABB axis. Used both for
-    nearest-triangle queries, ray traversal (parity fallback), and broad-phase
-    triangle-pair candidate search.
+    Split by the centroid median along the longest AABB axis. Used for
+    nearest-triangle queries, ray traversal, and broad-phase triangle-pair
+    candidate search.
     """
 
     def __init__(self, vertices: np.ndarray, faces: np.ndarray):
