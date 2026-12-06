@@ -64,18 +64,22 @@ def write_glb(
     garment_colors: np.ndarray,
     body: Mesh,
     path: str,
+    garment_extras: Optional[Dict[str, object]] = None,
 ) -> None:
-    """Write a two-mesh GLB with a clearance colour map on the garment."""
+    """Write a two-mesh GLB with colours and optional numerical garment extras."""
     gprim = _Primitive("garment", garment.vertices, garment.faces, garment_colors)
     bprim = _Primitive("body", body.vertices, body.faces, np.tile(BODY_COLOR, (body.n_vertices, 1)))
     gprim.normals = np.ascontiguousarray(vertex_normals(garment.vertices, garment.faces), dtype=np.float32)
     bprim.normals = np.ascontiguousarray(vertex_normals(body.vertices, body.faces), dtype=np.float32)
-    data = _build_glb([gprim, bprim])
+    data = _build_glb([gprim, bprim], garment_extras=garment_extras)
     with open(path, "wb") as fh:
         fh.write(data)
 
 
-def _build_glb(primitives: List[_Primitive]) -> bytes:
+def _build_glb(
+    primitives: List[_Primitive],
+    garment_extras: Optional[Dict[str, object]] = None,
+) -> bytes:
     # Lay out the BIN chunk.
     bin_parts: List[bytes] = []
     json_chunks = {
@@ -160,6 +164,10 @@ def _build_glb(primitives: List[_Primitive]) -> bytes:
                 ]
             }
         )
+        if pi == 0 and garment_extras is not None:
+            json_chunks["meshes"][-1]["extras"] = {
+                "button_studio": garment_extras
+            }
 
     bin_data = b"".join(bin_parts)
     json_chunks["buffers"] = [{"byteLength": len(bin_data)}]
@@ -196,8 +204,8 @@ def _vec3_accessor(buffer_view: int, count: int) -> dict:
     }
 
 
-def read_glb(path: str) -> Dict[str, Dict[str, Optional[np.ndarray]]]:
-    """Parse a Button Studio GLB and return per-mesh positions/indices/colors."""
+def read_glb(path: str) -> Dict[str, Dict[str, object]]:
+    """Parse a Button Studio GLB and return geometry, colors, and extras."""
     with open(path, "rb") as fh:
         data = fh.read()
 
@@ -220,7 +228,7 @@ def read_glb(path: str) -> Dict[str, Dict[str, Optional[np.ndarray]]]:
     gltf = json.loads(json_bytes.decode("utf-8"))
     buffer = bin_data
 
-    out: Dict[str, Dict[str, Optional[np.ndarray]]] = {}
+    out: Dict[str, Dict[str, object]] = {}
     for mesh, node in zip(gltf["meshes"], gltf["nodes"]):
         name = node.get("name", "mesh")
         prim = mesh["primitives"][0]
@@ -243,5 +251,10 @@ def read_glb(path: str) -> Dict[str, Dict[str, Optional[np.ndarray]]]:
         positions = read_accessor(attrs["POSITION"])
         indices = read_accessor(prim["indices"]).reshape(-1, 3)
         colors = read_accessor(attrs["COLOR_0"]) if "COLOR_0" in attrs else None
-        out[name] = {"positions": positions, "indices": indices, "colors": colors}
+        out[name] = {
+            "positions": positions,
+            "indices": indices,
+            "colors": colors,
+            "extras": mesh.get("extras"),
+        }
     return out

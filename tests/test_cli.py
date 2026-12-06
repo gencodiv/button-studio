@@ -50,6 +50,60 @@ def test_cli_validate_body_rejects_open(tmp_path):
     assert "FAIL" in proc.stdout
 
 
+def test_cli_inspect_meshes_known_clearance(tmp_path):
+    report = tmp_path / "report.json"
+    glb = tmp_path / "fit.glb"
+    proc = _run(
+        "inspect-meshes",
+        "--body", os.path.join(REPO, "examples", "external_body_box_mm_zup.obj"),
+        "--garment", os.path.join(REPO, "examples", "external_garment_box_10mm_mm_zup.obj"),
+        "--unit", "mm",
+        "--up-axis", "z",
+        "--regions", os.path.join(REPO, "examples", "external_regions.json"),
+        "--out-report", str(report),
+        "--out-glb", str(glb),
+    )
+    assert proc.returncode == 0, proc.stdout
+    assert "vertex clearance (mm): min=17.3205 median=17.3205" in proc.stdout
+    assert "surface intersections: 0 triangle pair(s)" in proc.stdout
+    data = json.loads(report.read_text())
+    assert data["vertex_clearance"]["min_mm"] == pytest.approx(300.0 ** 0.5)
+    assert data["regions"]["lower"]["vertex_count"] == 4
+    assert data["surface_intersections"]["intersecting_triangle_pair_count"] == 0
+    assert glb.stat().st_size > 0
+
+
+def test_cli_inspect_meshes_rejects_open_body(tmp_path):
+    source = os.path.join(REPO, "examples", "external_body_box_mm_zup.obj")
+    lines = open(source).read().splitlines()
+    open_body = tmp_path / "open.obj"
+    open_body.write_text("\n".join(line for line in lines if not line.startswith("f 2 3 7")))
+    proc = _run(
+        "inspect-meshes",
+        "--body", str(open_body),
+        "--garment", os.path.join(REPO, "examples", "external_garment_box_10mm_mm_zup.obj"),
+        "--unit", "mm",
+        "--up-axis", "z",
+        "--out-report", str(tmp_path / "report.json"),
+    )
+    assert proc.returncode == 1
+    assert "FAIL:" in proc.stdout
+    assert "non-manifold edge" in proc.stdout
+
+
+def test_cli_inspect_meshes_rejects_unknown_unit():
+    proc = _run(
+        "inspect-meshes",
+        "--body", "unused.obj",
+        "--garment", "unused.obj",
+        "--unit", "yards",
+        "--up-axis", "z",
+        "--out-report", "unused.json",
+    )
+    assert proc.returncode == 2
+    assert "invalid choice" in proc.stderr
+
+
 @pytest.mark.parametrize("index", [0.75, False, "0", -1, 2**64])
 def test_cli_rejects_invalid_vertex_index(tmp_path, index):
     with open(os.path.join(REPO, "examples", "body_box.json")) as source:

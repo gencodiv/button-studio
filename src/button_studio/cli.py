@@ -10,6 +10,7 @@ import numpy as np
 
 from . import __version__
 from .body import make_mannequin
+from .external import inspect_external_meshes
 from .garment import GarmentSpec
 from .inspect import InspectConfig
 from .mesh import Mesh, ValidationError, validate_body
@@ -48,6 +49,49 @@ def cmd_dress_and_inspect(args: argparse.Namespace) -> int:
     body = make_mannequin() if args.body == "mannequin" else None
     out = dress_and_inspect(args.out, body=body, spec=spec, config=config)
     _print_summary(out)
+    return 0 if out.result.passed else 1
+
+
+def cmd_inspect_meshes(args: argparse.Namespace) -> int:
+    out = inspect_external_meshes(
+        body_path=args.body,
+        garment_path=args.garment,
+        unit=args.unit,
+        up_axis=args.up_axis,
+        regions_path=args.regions,
+        out_report=args.out_report,
+        out_glb=args.out_glb,
+    )
+    clearance = out.report["vertex_clearance"]
+    intersections = out.report["surface_intersections"]
+    print(f"verdict: {'PASS' if out.result.passed else 'FAIL'}")
+    print(
+        "vertex clearance (mm): "
+        f"min={clearance['min_mm']:.4f} median={clearance['median_mm']:.4f} "
+        f"p05={clearance['p05_mm']:.4f} p95={clearance['p95_mm']:.4f}"
+    )
+    print(
+        "surface intersections: "
+        f"{intersections['intersecting_triangle_pair_count']} triangle pair(s), "
+        f"{intersections['intersecting_garment_triangle_count']} garment triangle(s)"
+    )
+    if out.report["regions"]:
+        print("regions:")
+        for name, region in out.report["regions"].items():
+            minimum = region["min_mm"]
+            minimum_text = f"{minimum:.4f}" if minimum is not None else "n/a"
+            print(
+                f"  {name}: min={minimum_text} mm, "
+                f"penetrating vertices={region['penetration_vertex_count']}, "
+                f"surface intersections={region['surface_intersection_count']}"
+            )
+    print(f"digest: {out.report['provenance']['digest']}")
+    outputs = out.report_path
+    if out.glb_path:
+        outputs += f", {out.glb_path}"
+    print(f"outputs: {outputs}")
+    if out.result.failing_gates:
+        print("failing gates: " + ", ".join(out.result.failing_gates))
     return 0 if out.result.passed else 1
 
 
@@ -109,6 +153,18 @@ def build_parser() -> argparse.ArgumentParser:
     di.add_argument("--face-samples", choices=["centroid", "none"], default="centroid")
     di.add_argument("--body", choices=["mannequin"], default="mannequin")
     di.set_defaults(func=cmd_dress_and_inspect)
+
+    im = sub.add_parser(
+        "inspect-meshes", help="inspect external body and garment OBJ or clean GLB meshes"
+    )
+    im.add_argument("--body", required=True, help="watertight external body mesh")
+    im.add_argument("--garment", required=True, help="external garment mesh")
+    im.add_argument("--unit", required=True, choices=["m", "cm", "mm"])
+    im.add_argument("--up-axis", required=True, choices=["y", "z"])
+    im.add_argument("--regions", help="JSON region definitions in canonical metres")
+    im.add_argument("--out-report", required=True, help="output inspection JSON")
+    im.add_argument("--out-glb", help="optional GLB with clearance and region extras")
+    im.set_defaults(func=cmd_inspect_meshes)
 
     vb = sub.add_parser("validate-body", help="validate a body mesh from a JSON file")
     vb.add_argument("mesh_json", help="JSON file with 'vertices' and 'faces' arrays (metres)")

@@ -1,0 +1,12 @@
+{
+  "regions": [
+    {
+      "name": "lower",
+      "y_band_m": [-1.02, 0.0]
+    },
+    {
+      "name": "upper",
+      "y_band_m": [0.0, 1.02]
+    }
+  ]
+}
