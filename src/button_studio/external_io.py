@@ -169,6 +169,15 @@ def _obj_vertex_index(token: str, vertex_count: int) -> int:
     return resolved
 
 
+def _parse_gltf_version(value: object) -> Optional[Tuple[int, int]]:
+    if not isinstance(value, str):
+        return None
+    parts = value.split(".")
+    if len(parts) != 2 or not all(part.isascii() and part.isdigit() for part in parts):
+        return None
+    return int(parts[0]), int(parts[1])
+
+
 def _read_clean_glb(path: str) -> Tuple[np.ndarray, np.ndarray]:
     with open(path, "rb") as handle:
         data = handle.read()
@@ -205,6 +214,20 @@ def _read_clean_glb(path: str) -> Tuple[np.ndarray, np.ndarray]:
         raise ValidationError(f"{path}: invalid GLB JSON") from exc
     if not isinstance(gltf, dict):
         raise ValidationError(f"{path}: GLB JSON root must be an object")
+    asset = gltf.get("asset")
+    if not isinstance(asset, dict):
+        raise ValidationError(f"{path}: GLB JSON requires an asset object")
+    parsed_version = _parse_gltf_version(asset.get("version"))
+    if parsed_version is None or parsed_version[0] != 2:
+        raise ValidationError(
+            f"{path}: unsupported glTF asset version {asset.get('version')!r} (expected 2.x)"
+        )
+    if "minVersion" in asset:
+        parsed_min = _parse_gltf_version(asset["minVersion"])
+        if parsed_min is None or parsed_min != (2, 0) or parsed_min > parsed_version:
+            raise ValidationError(
+                f"{path}: unsupported glTF asset minVersion {asset['minVersion']!r} (expected '2.0')"
+            )
     if gltf.get("extensionsRequired"):
         raise ValidationError(f"{path}: required GLB extensions are not supported")
     buffers = gltf.get("buffers")
