@@ -58,7 +58,8 @@ A real, runnable **dress-and-inspect** pipeline:
    * **Collision guarantees** (exact, sampling-independent):
      `body_garment_intersecting_triangles` and
      `garment_self_intersecting_triangles` (Möller 1997 triangle-triangle
-     intersection, float64; adjacent pairs are tested for intersection
+     intersection, float64 with exact rational plane-side fallback; adjacent
+     pairs are tested for intersection
      *beyond* their shared vertex/edge, not exempted).
    * **Sampled measurements**: signed clearance at garment vertices **plus**
      per-face centroids, reported as `min/p5/p50/p95/max` and region-masked.
@@ -282,8 +283,9 @@ The tolerances used and verified by the suite:
 | Contact classification in reports | \|sdf\| ≤ 1e-9 m snapped to 0 |
 
 The core SDF returns exactly `0` only when the query point lies on the
-surface. Exact intersection tests run in float64 with no epsilon for
-non-adjacent pairs; adjacent pairs (sharing a vertex or edge) use relative
+surface. Exact intersection tests use float64 with an exact rational
+plane-side fallback for unreliable same-side rejections; adjacent pairs
+(sharing a vertex or edge) use relative
 `1e-12` coplanarity/transversality guards — below that, configurations are
 numerically indistinguishable from touching at the shared simplex.
 
@@ -332,7 +334,9 @@ geometry *back* rather than hashing pixels.
   integer indices in one BIN buffer; sparse accessors, required/node/primitive
   extensions, external buffers, skins, morphs, and node/ancestor transforms
   are rejected rather than approximated. Every vertex must be referenced by a
-  face, and output paths may not alias an input or each other.
+  face, and output paths may not alias an input (including the region file) or
+  each other. GLB export rejects zero averaged vertex normals instead of
+  emitting invalid unit vectors.
 * External bodies must already be closed, connected, outward-oriented,
   non-self-intersecting 2-manifolds. The loader does not repair topology or
   invert winding. Region selectors apply to garment vertices, not body

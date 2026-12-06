@@ -99,11 +99,16 @@ def _paths_alias(first: str, second: str) -> bool:
 
 
 def _validate_output_paths(
-    body_path: str, garment_path: str, out_report: str, out_glb: Optional[str]
+    body_path: str,
+    garment_path: str,
+    out_report: str,
+    out_glb: Optional[str],
+    regions_path: Optional[str],
 ) -> None:
     outputs = [out_report] + ([out_glb] if out_glb else [])
+    inputs = [body_path, garment_path] + ([regions_path] if regions_path else [])
     for index, output in enumerate(outputs):
-        for other in [body_path, garment_path] + outputs[:index]:
+        for other in inputs + outputs[:index]:
             if _paths_alias(output, other):
                 raise ValidationError(
                     f"output path {output!r} aliases input or another output {other!r}"
@@ -120,7 +125,7 @@ def inspect_external_meshes(
     out_glb: Optional[str] = None,
 ) -> ExternalInspectionOutput:
     """Inspect external files and write their report and optional GLB."""
-    _validate_output_paths(body_path, garment_path, out_report, out_glb)
+    _validate_output_paths(body_path, garment_path, out_report, out_glb, regions_path)
     body, body_normalization = load_external_mesh(body_path, unit, up_axis, "body")
     garment, garment_normalization = load_external_mesh(
         garment_path, unit, up_axis, "garment"

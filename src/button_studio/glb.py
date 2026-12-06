@@ -64,6 +64,16 @@ class _Primitive:
         self.normals = None  # set later
 
 
+def _export_normals(mesh: Mesh) -> np.ndarray:
+    normals = vertex_normals(mesh.vertices, mesh.faces)
+    lengths = np.linalg.norm(normals, axis=1)
+    if not np.all(np.isfinite(normals)) or np.any(lengths == 0.0):
+        raise ValidationError(
+            f"{mesh.name}: GLB export requires a non-zero finite normal at every vertex"
+        )
+    return np.ascontiguousarray(normals, dtype=np.float32)
+
+
 def write_glb(
     garment: Mesh,
     garment_colors: np.ndarray,
@@ -74,8 +84,8 @@ def write_glb(
     """Write a two-mesh GLB with colours and optional numerical garment extras."""
     gprim = _Primitive("garment", garment.vertices, garment.faces, garment_colors)
     bprim = _Primitive("body", body.vertices, body.faces, np.tile(BODY_COLOR, (body.n_vertices, 1)))
-    gprim.normals = np.ascontiguousarray(vertex_normals(garment.vertices, garment.faces), dtype=np.float32)
-    bprim.normals = np.ascontiguousarray(vertex_normals(body.vertices, body.faces), dtype=np.float32)
+    gprim.normals = _export_normals(garment)
+    bprim.normals = _export_normals(body)
     data = _build_glb([gprim, bprim], garment_extras=garment_extras)
     with open(path, "wb") as fh:
         fh.write(data)

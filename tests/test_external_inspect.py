@@ -15,7 +15,7 @@ from button_studio.external_io import (
 )
 from button_studio.glb import read_glb, write_glb
 from button_studio.inspect import InspectConfig, inspect
-from button_studio.mesh import Mesh, ValidationError
+from button_studio.mesh import Mesh, ValidationError, ensure_outward, validate_body
 from button_studio.sdf import SignedDistanceField
 
 
@@ -350,6 +350,17 @@ def test_output_paths_cannot_alias_inputs_or_each_other(tmp_path):
         inspect_external_meshes(
             str(body_path), str(garment_path), "m", "y", str(hard_link)
         )
+    regions_path = tmp_path / "regions.json"
+    regions_path.write_text(json.dumps({"regions": [{"name": "all", "vertex_indices": [0]}]}))
+    with pytest.raises(ValidationError, match="aliases"):
+        inspect_external_meshes(
+            str(body_path),
+            str(garment_path),
+            "m",
+            "y",
+            str(regions_path),
+            regions_path=str(regions_path),
+        )
     assert body_path.read_bytes() == original
 
 
@@ -486,3 +497,66 @@ def test_region_y_band_and_bounds_select_expected_vertices(tmp_path):
     np.testing.assert_array_equal(lower.vertex_indices, [0, 2])
     np.testing.assert_array_equal(upper.vertex_indices, [1, 3])
     assert upper.selector["bounds_m"] == [[1.0, 1.0, 0.0], [2.0, 1.0, 1.0]]
+
+
+@pytest.mark.parametrize("reference_case", ["boolean_scene_root", "invalid_other_mesh"])
+def test_glb_scene_and_mesh_references_are_validated(tmp_path, reference_case):
+    document, binary = _clean_glb_parts(make_box((1.0, 1.0, 1.0)))
+    if reference_case == "boolean_scene_root":
+        document["scenes"][0]["nodes"] = [False]
+    else:
+        document["nodes"].append({"mesh": 29})
+        document["scenes"][0]["nodes"] = [0, 1]
+    path = tmp_path / f"{reference_case}.glb"
+    _write_glb_document(path, document, binary)
+    with pytest.raises(ValidationError, match="reference"):
+        load_external_mesh(str(path), "m", "y", "body")
+
+
+def test_glb_export_rejects_cancelled_vertex_normals(tmp_path):
+    body = make_box((1.0, 1.0, 1.0))
+    garment = Mesh(
+        vertices=np.array(
+            [[0.0, 0.0, 2.0], [1.0, 0.0, 2.0], [0.0, 1.0, 2.0], [1.0, 1.0, 2.0]]
+        ),
+        faces=np.array([[0, 1, 2], [1, 2, 3]], dtype=np.int64),
+    )
+    path = tmp_path / "zero-normals.glb"
+    with pytest.raises(ValidationError, match="non-zero finite normal"):
+        write_glb(garment, np.zeros((4, 3)), body, str(path))
+    assert not path.exists()
+
+
+def test_translated_inward_body_is_rejected():
+    body = make_box(
+        (0.125, 0.125, 0.125), center=(56937.8, 46554.3, 74337.4)
+    )
+    inward = Mesh(vertices=body.vertices, faces=body.faces[:, ::-1])
+    with pytest.raises(ValidationError, match="signed volume.*<= 0"):
+        validate_body(inward)
+
+
+def test_coplanar_face_overlap_survives_plane_distance_cancellation():
+    base = np.array(
+        [
+            [754116.0, 80330.0, 345202.0],
+            [-876322.0, 140148.0, 1915822.0],
+            [1007926.0, -420610.0, 592332.0],
+        ]
+    ) / float(2**20)
+    body = ensure_outward(
+        Mesh(
+            vertices=np.vstack([base, [0.25, 0.0, 0.25]]),
+            faces=np.array(
+                [[0, 2, 1], [0, 1, 3], [1, 2, 3], [2, 0, 3]], dtype=np.int64
+            ),
+        )
+    )
+    validate_body(body)
+    garment = Mesh(
+        vertices=(base + base.sum(axis=0)) / 4.0,
+        faces=np.array([[0, 1, 2]], dtype=np.int64),
+    )
+    result = inspect(body, garment, InspectConfig(face_sample_scheme="none"))
+    assert result.body_garment_intersections
+    assert not result.passed

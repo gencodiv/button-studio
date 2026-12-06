@@ -130,7 +130,9 @@ touching at one vertex, whose link is two disjoint cycles) are refused. The
 sign tests assume one outward-oriented volume: an inward or nested component
 breaks them even when the aggregate signed volume is positive. With one
 connected component, the aggregate outward-volume check is exactly the
-per-component orientation check.
+per-component orientation check. Signed volume is evaluated about the first
+vertex rather than the global origin, avoiding translation-induced
+cancellation for coordinates far from the origin.
 
 **Scale and degeneracy contract.** Coordinates are metres; validation is
 scale-invariant (no rescaling, no absolute size bound). The exact
@@ -223,7 +225,8 @@ AABB grown by a fixed margin.
 The acceptance is a frozen, versioned gate set (`button-studio-gates/v1`):
 
 1. `body_garment_intersecting_triangles == 0` — exact triangle-triangle
-   intersection (Möller 1997, float64, no epsilon), candidate search by an
+   intersection (Möller 1997, float64 with exact rational plane-side fallback
+   for numerically unreliable same-side rejections), candidate search by an
    independent bounding-volume hierarchy.
 2. `garment_self_intersecting_triangles == 0` — pairs sharing a vertex or
    edge are tested for intersection beyond the shared simplex (coplanar
@@ -453,8 +456,9 @@ Garments may be open but may not have edges shared by more than two faces.
 Unknown units/axes and unsupported extensions fail before measurement. Output
 paths that alias an input or each other (including symlinks and hard links) are
 rejected before writing. GLB export rejects positions outside finite float32
-range and its JSON serializer rejects non-finite numbers. Region bounds accept
-JSON numbers only, never booleans or numeric strings. A penetrating or
+range, its JSON serializer rejects non-finite numbers, and zero/cancelled
+vertex normals are refused rather than written as invalid glTF unit vectors.
+Region bounds accept JSON numbers only, never booleans or numeric strings. A penetrating or
 intersecting garment still produces its report/GLB and exits non-zero; invalid
 input produces no inspection result.
 
@@ -477,8 +481,9 @@ malformed buffer references, a shallow-angle coplanar crossing, a box-piercing
 triangle whose three vertices are each +1 mm outside, hand-calculated region
 percentiles, GLB extras above the colour saturation limit,
 open/non-finite/degenerate geometry, unknown units, out-of-range region
-indices, output aliases, and float32 overflow. The CLI smoke fixture is a 2 m
-box and a
+indices, output aliases, float32 overflow, cancelled normals, coplanar
+plane-distance cancellation, and signed-volume cancellation under large
+translation. The CLI smoke fixture is a 2 m box and a
 concentric 2.02 m box in MM/Z-up: each garment corner is 10 mm beyond the body
 on all three axes, independently giving `sqrt(3) × 10 = 17.320508… mm` vertex
 clearance and zero surface intersections.

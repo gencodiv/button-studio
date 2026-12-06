@@ -217,12 +217,16 @@ def _read_clean_glb(path: str) -> Tuple[np.ndarray, np.ndarray]:
     nodes = gltf.get("nodes")
     if not isinstance(nodes, list) or any(not isinstance(node, dict) for node in nodes):
         raise ValidationError(f"{path}: invalid GLB node list")
-    if any(
-        not isinstance(node.get("children", []), list)
-        or ("mesh" in node and type(node["mesh"]) is not int)
-        for node in nodes
-    ):
-        raise ValidationError(f"{path}: invalid GLB node references")
+    for node in nodes:
+        children = node.get("children", [])
+        if not isinstance(children, list) or any(
+            type(child) is not int or not 0 <= child < len(nodes) for child in children
+        ):
+            raise ValidationError(f"{path}: invalid GLB child node reference")
+        if "mesh" in node and (
+            type(node["mesh"]) is not int or not 0 <= node["mesh"] < len(meshes)
+        ):
+            raise ValidationError(f"{path}: invalid GLB mesh node reference")
     mesh_nodes = [index for index, node in enumerate(nodes) if node.get("mesh") == 0]
     if len(mesh_nodes) != 1:
         raise ValidationError(f"{path}: clean GLB mesh must be referenced by one node")
@@ -246,7 +250,11 @@ def _read_clean_glb(path: str) -> Tuple[np.ndarray, np.ndarray]:
         and isinstance(scenes[scene_index], dict)
         else None
     )
-    if not isinstance(scene_roots, list) or mesh_node_index not in scene_roots:
+    if not isinstance(scene_roots, list) or any(
+        type(root) is not int or not 0 <= root < len(nodes) for root in scene_roots
+    ):
+        raise ValidationError(f"{path}: invalid GLB scene root reference")
+    if mesh_node_index not in scene_roots:
         raise ValidationError(f"{path}: clean GLB mesh node must be a scene root")
 
     all_positions: List[np.ndarray] = []

@@ -17,6 +17,7 @@ References
 from __future__ import annotations
 
 from dataclasses import dataclass
+from fractions import Fraction
 from typing import List, Optional, Tuple
 
 import numpy as np
@@ -212,36 +213,78 @@ def _tri_tri_coplanar(
     return False
 
 
+def _same_side(distances) -> bool:
+    return all(value > 0 for value in distances) or all(
+        value < 0 for value in distances
+    )
+
+
+def _plane_distances(normal, origin, points) -> List[float]:
+    return [float(np.dot(normal, point - origin)) for point in points]
+
+
+def _plane_side_unreliable(normal, origin, points, distances) -> bool:
+    error_factor = 64.0 * float(np.finfo(np.float64).eps)
+    for point, distance in zip(points, distances):
+        scale = float(np.sum(np.abs(normal * (point - origin))))
+        if abs(distance) <= error_factor * scale:
+            return True
+    return False
+
+
+def _exact_plane_distances(a, b, c, points) -> List[Fraction]:
+    av = [Fraction(float(value)) for value in a]
+    bv = [Fraction(float(value)) for value in b]
+    cv = [Fraction(float(value)) for value in c]
+    ab = [bv[index] - av[index] for index in range(3)]
+    ac = [cv[index] - av[index] for index in range(3)]
+    normal = [
+        ab[1] * ac[2] - ab[2] * ac[1],
+        ab[2] * ac[0] - ab[0] * ac[2],
+        ab[0] * ac[1] - ab[1] * ac[0],
+    ]
+    distances = []
+    for point in points:
+        pv = [Fraction(float(value)) for value in point]
+        offset = [pv[index] - av[index] for index in range(3)]
+        distances.append(sum(normal[index] * offset[index] for index in range(3)))
+    return distances
+
+
 def tri_tri_intersect(
     a: Vector3, b: Vector3, c: Vector3, d: Vector3, e: Vector3, f: Vector3
 ) -> bool:
     """Exact triangle-triangle intersection test (Möller 1997).
 
     Returns ``True`` if the two closed triangles share any point, including
-    coplanar overlap and touching at an edge or vertex. Computed in float64
-    with no epsilon except for the degenerate-normal guard.
+    coplanar overlap and touching at an edge or vertex. Computed in float64;
+    an exact rational plane-side fallback resolves numerically unreliable
+    same-side rejections instead of applying an intersection epsilon.
     """
-    # Plane equation of triangle 1 (a, b, c).
+    first = (a, b, c)
+    second = (d, e, f)
     n1 = np.cross(b - a, c - a)
-    d1 = -float(np.dot(n1, a))
-    du0 = float(np.dot(n1, d)) + d1
-    du1 = float(np.dot(n1, e)) + d1
-    du2 = float(np.dot(n1, f)) + d1
+    n2 = np.cross(e - d, f - d)
+    du = _plane_distances(n1, a, second)
+    dv = _plane_distances(n2, d, first)
+    if _same_side(du) or _same_side(dv):
+        unreliable = _plane_side_unreliable(n1, a, second, du) or _plane_side_unreliable(
+            n2, d, first, dv
+        )
+        if not unreliable:
+            return False
+        exact_du = _exact_plane_distances(a, b, c, second)
+        exact_dv = _exact_plane_distances(d, e, f, first)
+        if _same_side(exact_du) or _same_side(exact_dv):
+            return False
+        du = [float(value) for value in exact_du]
+        dv = [float(value) for value in exact_dv]
+    du0, du1, du2 = du
+    dv0, dv1, dv2 = dv
     du0du1 = du0 * du1
     du0du2 = du0 * du2
-    if du0du1 > 0.0 and du0du2 > 0.0:
-        return False
-
-    # Plane equation of triangle 2 (d, e, f).
-    n2 = np.cross(e - d, f - d)
-    d2 = -float(np.dot(n2, d))
-    dv0 = float(np.dot(n2, a)) + d2
-    dv1 = float(np.dot(n2, b)) + d2
-    dv2 = float(np.dot(n2, c)) + d2
     dv0dv1 = dv0 * dv1
     dv0dv2 = dv0 * dv2
-    if dv0dv1 > 0.0 and dv0dv2 > 0.0:
-        return False
 
     # Direction of the intersection line.
     ddir = np.cross(n1, n2)
