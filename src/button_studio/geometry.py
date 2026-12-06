@@ -567,6 +567,74 @@ def _coplanar_overlap_area(
     return abs(signed_area(poly))
 
 
+def _coplanar_overlap_beyond_shared_vertex(
+    a, b, c, d, e, f, shared_vertex
+) -> bool:
+    normal = _exact_normal(a, b, c)
+    axis = max(range(3), key=lambda index: abs(normal[index]))
+    axes = [index for index in range(3) if index != axis]
+
+    def project(point):
+        return (
+            Fraction(float(point[axes[0]])),
+            Fraction(float(point[axes[1]])),
+        )
+
+    first = (project(a), project(b), project(c))
+    second = (project(d), project(e), project(f))
+    shared = project(shared_vertex)
+
+    def orientation(p0, p1, p2):
+        return (p1[0] - p0[0]) * (p2[1] - p0[1]) - (p1[1] - p0[1]) * (
+            p2[0] - p0[0]
+        )
+
+    def on_segment(p0, p1, point):
+        return (
+            orientation(p0, p1, point) == 0
+            and min(p0[0], p1[0]) <= point[0] <= max(p0[0], p1[0])
+            and min(p0[1], p1[1]) <= point[1] <= max(p0[1], p1[1])
+        )
+
+    for first_index in range(3):
+        p0 = first[first_index]
+        p1 = first[(first_index + 1) % 3]
+        for second_index in range(3):
+            q0 = second[second_index]
+            q1 = second[(second_index + 1) % 3]
+            first_direction = (p1[0] - p0[0], p1[1] - p0[1])
+            second_direction = (q1[0] - q0[0], q1[1] - q0[1])
+            denominator = (
+                first_direction[0] * second_direction[1]
+                - first_direction[1] * second_direction[0]
+            )
+            if denominator != 0:
+                offset = (q0[0] - p0[0], q0[1] - p0[1])
+                t = (
+                    offset[0] * second_direction[1]
+                    - offset[1] * second_direction[0]
+                ) / denominator
+                u = (
+                    offset[0] * first_direction[1]
+                    - offset[1] * first_direction[0]
+                ) / denominator
+                if 0 <= t <= 1 and 0 <= u <= 1:
+                    point = (
+                        p0[0] + t * first_direction[0],
+                        p0[1] + t * first_direction[1],
+                    )
+                    if point != shared:
+                        return True
+            else:
+                for point in (p0, p1):
+                    if point != shared and on_segment(q0, q1, point):
+                        return True
+                for point in (q0, q1):
+                    if point != shared and on_segment(p0, p1, point):
+                        return True
+    return False
+
+
 def adjacent_tri_tri_improper(
     a: Vector3,
     b: Vector3,
@@ -583,8 +651,8 @@ def adjacent_tri_tri_improper(
     simplex** (the shared vertex or edge). Sharing a simplex is not by itself
     an intersection: valid manifold neighbours touch exactly there.
 
-    * Coplanar pair: improper iff the 2D overlap has positive area (the
-      shared simplex has zero area).
+    * Coplanar pair: improper iff the 2D overlap has positive area or, for a
+      shared vertex, includes a segment beyond that vertex.
     * Non-coplanar pair sharing an edge: the intersection lies on the line of
       the shared edge, and each triangle meets that line exactly in the shared
       edge — always proper.
@@ -603,7 +671,15 @@ def adjacent_tri_tri_improper(
         value == 0 for value in _exact_plane_distances(a, b, c, (d, e, f))
     ):
         area = _coplanar_overlap_area(a, b, c, d, e, f)
-        return area > 0.0
+        if area > 0.0:
+            return True
+        return bool(
+            n_shared == 1
+            and shared_vertex is not None
+            and _coplanar_overlap_beyond_shared_vertex(
+                a, b, c, d, e, f, shared_vertex
+            )
+        )
     if n_shared >= 2:
         return False
     n1 = np.cross(b - a, c - a)

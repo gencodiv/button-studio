@@ -983,3 +983,23 @@ def test_bvh_recomputes_final_sliver_closest_point_exactly():
     )
     result = inspect(body, garment, InspectConfig(face_sample_scheme="none"))
     np.testing.assert_array_equal(result.clearance_mm, [0.0, 0.0, 0.0])
+
+
+def test_coplanar_segment_overlap_beyond_shared_vertex_is_improper():
+    garment = Mesh(
+        vertices=np.array(
+            [
+                [0.0, -1.1, 0.0],
+                [0.4, -1.1, 0.0],
+                [0.0, -1.1, 0.4],
+                [0.2, -1.1, 0.0],
+                [0.0, -1.1, -0.4],
+            ]
+        ),
+        faces=np.array([[0, 1, 2], [0, 3, 4]], dtype=np.int64),
+    )
+    result = inspect(
+        make_box((1.0, 1.0, 1.0)), garment, InspectConfig(face_sample_scheme="none")
+    )
+    assert result.garment_self_intersections == [(0, 1)]
+    assert not result.passed
