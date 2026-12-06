@@ -901,3 +901,17 @@ def test_exact_adjacent_clipping_preserves_distinct_projected_vertices():
     result = inspect(body, garment, InspectConfig(face_sample_scheme="none"))
     assert result.garment_self_intersections == [(0, 1)]
     assert not result.passed
+
+
+def test_exact_adjacent_coplanarity_does_not_depend_on_float_normals():
+    x = 0.5 - 2.0**-51
+    garment = Mesh(
+        vertices=np.array(
+            [[x, 3 * x, 0.0], [-1.0, -3.0, 0.0], [1.0, 3.0, 2.0**-60], [0.0, 0.0, 2.0**-63]]
+        ),
+        faces=np.array([[0, 1, 2], [1, 0, 3]], dtype=np.int64),
+    )
+    body = make_box((1.1, 3.1, 0.125), (0.0, 0.0, -0.25))
+    result = inspect(body, garment, InspectConfig(face_sample_scheme="none"))
+    assert result.garment_self_intersections == [(0, 1)]
+    assert not result.passed

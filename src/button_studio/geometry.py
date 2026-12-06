@@ -518,11 +518,17 @@ def adjacent_tri_tri_improper(
       vertex (the far endpoint of any intersection segment beyond the vertex
       lies on such an edge).
 
-    Numerical contract: coplanarity is decided at relative ``sin <= 1e-12``
-    and segment piercings below relative ``1e-12`` transversality are treated
-    as touching — below float64 reliability such configurations are
-    indistinguishable from contact at the shared simplex.
+    Numerical contract: exact coplanarity is decided by exact plane distances;
+    near-coplanarity uses relative ``sin <= 1e-12``. Segment piercings below
+    relative ``1e-12`` transversality are treated as touching — below float64
+    reliability such configurations are indistinguishable from contact at the
+    shared simplex.
     """
+    if all(
+        value == 0 for value in _exact_plane_distances(a, b, c, (d, e, f))
+    ):
+        area = _coplanar_overlap_area(a, b, c, d, e, f)
+        return area > 0.0
     n1 = np.cross(b - a, c - a)
     n2 = np.cross(e - d, f - d)
     l1 = float(np.linalg.norm(n1))
