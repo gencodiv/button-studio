@@ -860,3 +860,25 @@ def test_coplanar_projection_axis_uses_exact_normal():
     result = inspect(make_box((1.1, 3.1, 0.125), (0.0, 0.0, -0.25)), garment)
     assert result.garment_self_intersections == []
     assert result.passed
+
+
+def test_translated_adjacent_coplanar_overlap_is_not_lost():
+    translation = 1_000_000.0
+    scale = 2.0**-10
+    body = make_box(
+        (0.5, 0.5, 0.125), (translation, translation, -0.25)
+    )
+    garment = Mesh(
+        vertices=np.array(
+            [
+                [translation, translation, 0.0],
+                [translation + 2 * scale, translation, 0.0],
+                [translation, translation + 2 * scale, 0.0],
+                [translation + scale, translation, 0.0],
+            ]
+        ),
+        faces=np.array([[0, 1, 2], [1, 2, 3]], dtype=np.int64),
+    )
+    result = inspect(body, garment, InspectConfig(face_sample_scheme="none"))
+    assert result.garment_self_intersections == [(0, 1)]
+    assert not result.passed

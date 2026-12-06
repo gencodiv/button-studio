@@ -451,6 +451,9 @@ def _coplanar_overlap_area(
 
     A = [proj(a), proj(b), proj(c)]
     B = [proj(d), proj(e), proj(f)]
+    origin = A[0]
+    A = [(point[0] - origin[0], point[1] - origin[1]) for point in A]
+    B = [(point[0] - origin[0], point[1] - origin[1]) for point in B]
 
     def signed_area(poly) -> float:
         return 0.5 * sum(
