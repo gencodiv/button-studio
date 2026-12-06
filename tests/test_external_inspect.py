@@ -13,6 +13,7 @@ from button_studio.external_io import (
     load_region_definitions,
     normalize_coordinates,
 )
+from button_studio.geometry import tri_tri_intersect
 from button_studio.glb import read_glb, write_glb
 from button_studio.inspect import InspectConfig, inspect
 from button_studio.mesh import Mesh, ValidationError, ensure_outward, validate_body
@@ -361,6 +362,21 @@ def test_output_paths_cannot_alias_inputs_or_each_other(tmp_path):
             str(regions_path),
             regions_path=str(regions_path),
         )
+    region_hard_link = tmp_path / "regions-hard-link"
+    region_symlink = tmp_path / "regions-symlink"
+    os.link(regions_path, region_hard_link)
+    os.symlink(regions_path, region_symlink)
+    for alias in (region_hard_link, region_symlink):
+        with pytest.raises(ValidationError, match="aliases"):
+            inspect_external_meshes(
+                str(body_path),
+                str(garment_path),
+                "m",
+                "y",
+                str(tmp_path / "report.json"),
+                regions_path=str(regions_path),
+                out_glb=str(alias),
+            )
     assert body_path.read_bytes() == original
 
 
@@ -560,3 +576,54 @@ def test_coplanar_face_overlap_survives_plane_distance_cancellation():
     result = inspect(body, garment, InspectConfig(face_sample_scheme="none"))
     assert result.body_garment_intersections
     assert not result.passed
+
+
+def test_disjoint_nearly_collinear_coplanar_triangles_do_not_intersect():
+    first = np.array(
+        [
+            [-0.5797327665346951, 0.21791829358679787, 0.0],
+            [-0.7113810955809985, 0.3206251123596822, 0.0],
+            [-0.9657483401703938, -0.1411456820482973, 0.0],
+        ]
+    )
+    second = np.array(
+        [
+            [-1.912508577570159, 1.257697261390924, 0.0],
+            [-2.965847693134452, 2.0794707729301494, 0.0],
+            [-2.7593695444648523, 1.2581666321389993, 0.0],
+        ]
+    )
+    assert not tri_tri_intersect(*first, *second)
+
+
+def test_mm_region_boundary_matches_metre_representation(tmp_path):
+    points, _ = normalize_coordinates(
+        np.array([[0.0, 9.0, 0.0], [0.0, 10.0, 0.0], [0.0, 11.0, 0.0]]),
+        "mm",
+        "y",
+    )
+    assert points[0, 1] == 0.009
+    garment = Mesh(vertices=points, faces=np.array([[0, 1, 2]], dtype=np.int64))
+    path = tmp_path / "regions.json"
+    path.write_text(json.dumps({"regions": [{"name": "inclusive", "y_band_m": [0.0, 0.009]}]}))
+    definition = load_region_definitions(str(path), garment)[0]
+    np.testing.assert_array_equal(definition.vertex_indices, [0])
+
+
+def test_extreme_external_geometry_raises_typed_validation_error(tmp_path):
+    body_path = tmp_path / "body.obj"
+    garment_path = tmp_path / "garment.obj"
+    _write_obj(body_path, make_box((1.0, 1.0, 1.0)))
+    garment = Mesh(
+        vertices=np.array(
+            [[1e160, 0.0, 0.0], [0.0, 1e160, 0.0], [0.0, 0.0, 1e160]]
+        ),
+        faces=np.array([[0, 1, 2]], dtype=np.int64),
+    )
+    _write_obj(garment_path, garment)
+    with np.errstate(over="ignore", invalid="ignore"), pytest.raises(
+        ValidationError, match="float64 intersection"
+    ):
+        inspect_external_meshes(
+            str(body_path), str(garment_path), "m", "y", str(tmp_path / "report.json")
+        )

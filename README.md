@@ -340,9 +340,10 @@ geometry *back* rather than hashing pixels.
 * External bodies must already be closed, connected, outward-oriented,
   non-self-intersecting 2-manifolds. The loader does not repair topology or
   invert winding. Region selectors apply to garment vertices, not body
-  landmarks or anthropometric segmentations. Bodies with split vertices at
-  UV/normal seams must be welded by the producer before inspection; the loader
-  does not weld them. Float32 GLB rounding can exceed the 1 nm contact
+  landmarks or anthropometric segmentations. Bodies and garments with split
+  vertices at UV/normal or primitive seams must be welded by the producer
+  before inspection; the loader does not weld them, and split garment seams
+  can register as surface contact. Float32 GLB rounding can exceed the 1 nm contact
   tolerance, so near-contact classification should be checked against the
   original higher-precision geometry.
 

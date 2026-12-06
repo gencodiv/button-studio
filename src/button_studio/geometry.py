@@ -171,16 +171,42 @@ def _tri_tri_coplanar(
     A = (project(a, axis), project(b, axis), project(c, axis))
     B = (project(d, axis), project(e, axis), project(f, axis))
 
+    def orientation_sign(a, b, c) -> int:
+        term1 = (b[0] - a[0]) * (c[1] - a[1])
+        term2 = (b[1] - a[1]) * (c[0] - a[0])
+        value = term1 - term2
+        error_bound = 16.0 * float(np.finfo(np.float64).eps) * (
+            abs(term1) + abs(term2)
+        )
+        if abs(value) > error_bound:
+            return 1 if value > 0.0 else -1
+        av = [Fraction(float(value)) for value in a]
+        bv = [Fraction(float(value)) for value in b]
+        cv = [Fraction(float(value)) for value in c]
+        exact = (bv[0] - av[0]) * (cv[1] - av[1]) - (bv[1] - av[1]) * (
+            cv[0] - av[0]
+        )
+        if exact > 0:
+            return 1
+        if exact < 0:
+            return -1
+        return 0
+
     def point_in_tri(p: Tuple[float, float], tri) -> bool:
-        (ax, ay), (bx, by), (cx, cy) = tri
-        s0 = (cx - ax) * (p[1] - ay) - (cy - ay) * (p[0] - ax)
-        s1 = (ax - bx) * (p[1] - by) - (ay - by) * (p[0] - bx)
-        s2 = (bx - cx) * (p[1] - cy) - (by - cy) * (p[0] - cx)
+        a0, b0, c0 = tri
+        s0 = orientation_sign(a0, c0, p)
+        s1 = orientation_sign(b0, a0, p)
+        s2 = orientation_sign(c0, b0, p)
         return (s0 >= 0 and s1 >= 0 and s2 >= 0) or (s0 <= 0 and s1 <= 0 and s2 <= 0)
 
     def seg_intersect(p0, p1, q0, q1) -> bool:
-        def orientation(a, b, c) -> float:
-            return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+        if (
+            max(p0[0], p1[0]) < min(q0[0], q1[0])
+            or max(q0[0], q1[0]) < min(p0[0], p1[0])
+            or max(p0[1], p1[1]) < min(q0[1], q1[1])
+            or max(q0[1], q1[1]) < min(p0[1], p1[1])
+        ):
+            return False
 
         def on_segment(a, b, p) -> bool:
             return (
@@ -188,19 +214,19 @@ def _tri_tri_coplanar(
                 and min(a[1], b[1]) <= p[1] <= max(a[1], b[1])
             )
 
-        o1 = orientation(p0, p1, q0)
-        o2 = orientation(p0, p1, q1)
-        o3 = orientation(q0, q1, p0)
-        o4 = orientation(q0, q1, p1)
-        if ((o1 > 0.0 and o2 < 0.0) or (o1 < 0.0 and o2 > 0.0)) and (
-            (o3 > 0.0 and o4 < 0.0) or (o3 < 0.0 and o4 > 0.0)
+        o1 = orientation_sign(p0, p1, q0)
+        o2 = orientation_sign(p0, p1, q1)
+        o3 = orientation_sign(q0, q1, p0)
+        o4 = orientation_sign(q0, q1, p1)
+        if ((o1 > 0 and o2 < 0) or (o1 < 0 and o2 > 0)) and (
+            (o3 > 0 and o4 < 0) or (o3 < 0 and o4 > 0)
         ):
             return True
         return (
-            (o1 == 0.0 and on_segment(p0, p1, q0))
-            or (o2 == 0.0 and on_segment(p0, p1, q1))
-            or (o3 == 0.0 and on_segment(q0, q1, p0))
-            or (o4 == 0.0 and on_segment(q0, q1, p1))
+            (o1 == 0 and on_segment(p0, p1, q0))
+            or (o2 == 0 and on_segment(p0, p1, q1))
+            or (o3 == 0 and on_segment(q0, q1, p0))
+            or (o4 == 0 and on_segment(q0, q1, p1))
         )
 
     for i in range(3):

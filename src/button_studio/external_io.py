@@ -61,7 +61,14 @@ def normalize_coordinates(
     if determinant != 1.0:
         raise ValidationError("coordinate rotation must have determinant exactly +1")
     scale = UNIT_SCALE_M[unit]
-    normalized = np.ascontiguousarray((raw @ rotation.T) * scale, dtype=np.float64)
+    rotated = raw @ rotation.T
+    if unit == "mm":
+        converted = rotated / 1000.0
+    elif unit == "cm":
+        converted = rotated / 100.0
+    else:
+        converted = rotated
+    normalized = np.ascontiguousarray(converted, dtype=np.float64)
     if not np.all(np.isfinite(normalized)):
         raise ValidationError("external mesh: coordinate normalization overflowed")
     metadata: Dict[str, object] = {

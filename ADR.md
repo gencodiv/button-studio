@@ -458,7 +458,10 @@ paths that alias an input or each other (including symlinks and hard links) are
 rejected before writing. GLB export rejects positions outside finite float32
 range, its JSON serializer rejects non-finite numbers, and zero/cancelled
 vertex normals are refused rather than written as invalid glTF unit vectors.
-Region bounds accept JSON numbers only, never booleans or numeric strings. A penetrating or
+Region bounds accept JSON numbers only, never booleans or numeric strings.
+MM/CM conversion uses decimal-equivalent division so inclusive region bounds
+match their metre representations. Float64 arithmetic overflow during
+inspection is surfaced as a typed validation error. A penetrating or
 intersecting garment still produces its report/GLB and exits non-zero; invalid
 input produces no inspection result.
 

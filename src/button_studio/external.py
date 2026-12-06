@@ -134,7 +134,12 @@ def inspect_external_meshes(
         load_region_definitions(regions_path, garment) if regions_path else []
     )
 
-    result = inspect(body, garment, InspectConfig(face_sample_scheme="none"))
+    try:
+        result = inspect(body, garment, InspectConfig(face_sample_scheme="none"))
+    except (OverflowError, TypeError) as exc:
+        raise ValidationError(
+            "external geometry exceeds reliable float64 intersection arithmetic"
+        ) from exc
     vertex_distances_mm = m_to_mm(result.sample_sdf_m)
     pairs = result.body_garment_intersections
     intersecting_garment_faces = {garment_face for _, garment_face in pairs}
