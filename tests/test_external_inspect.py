@@ -674,3 +674,43 @@ def test_exact_interval_fallback_catches_edge_crossing_inside_base():
     result = inspect(body, garment, InspectConfig(face_sample_scheme="none"))
     assert result.body_garment_intersections
     assert not result.passed
+
+
+def test_unreliable_mixed_plane_signs_do_not_create_false_intersection():
+    body = ensure_outward(
+        Mesh(
+            vertices=np.array(
+                [
+                    [12.0, -74.0, -17.0],
+                    [30.0, -55.0, 10.0],
+                    [40.0, -42.0, 29.0],
+                    [25.0, -40.0, -3.0],
+                ]
+            )
+            / 1000.0,
+            faces=np.array(
+                [[0, 1, 2], [0, 3, 1], [1, 3, 2], [2, 3, 0]], dtype=np.int64
+            ),
+        )
+    )
+    validate_body(body)
+    garment = Mesh(
+        vertices=np.array(
+            [[-12.0, -37.0, 49.0], [4.0, -58.0, 11.0], [16.0, -16.0, 77.0]]
+        )
+        / 1000.0,
+        faces=np.array([[0, 1, 2]], dtype=np.int64),
+    )
+    result = inspect(body, garment, InspectConfig(face_sample_scheme="none"))
+    assert result.body_garment_intersections == []
+    assert result.passed
+
+
+def test_noncoplanar_edge_to_edge_contact_is_detected():
+    first = np.array(
+        [[0.0, 0.0, -1.0], [-2.0, 1.0, 0.0], [1.0, 0.0, 1.0]]
+    )
+    second = np.array(
+        [[0.0, 1.0, 0.0], [0.0, 2.0, -1.0], [-1.0, 0.0, -1.0]]
+    )
+    assert tri_tri_intersect(*first, *second)
