@@ -146,10 +146,6 @@ def ray_triangle_intersect(
     return t
 
 
-def _interval_overlap(a0: float, a1: float, b0: float, b1: float) -> bool:
-    return a0 <= b1 and b0 <= a1
-
-
 def _tri_tri_coplanar(
     a: Vector3, b: Vector3, c: Vector3, d: Vector3, e: Vector3, f: Vector3
 ) -> bool:
@@ -371,9 +367,9 @@ def tri_tri_intersect(
     """Exact triangle-triangle intersection test (Möller 1997).
 
     Returns ``True`` if the two closed triangles share any point, including
-    coplanar overlap and touching at an edge or vertex. Computed in float64;
-    exact rational plane and interval predicates resolve numerically
-    unreliable cases instead of applying an intersection epsilon.
+    coplanar overlap and touching at an edge or vertex. Reliable float64
+    same-side tests provide a fast rejection; every remaining pair uses exact
+    rational plane and interval predicates with no intersection epsilon.
     """
     first = (a, b, c)
     second = (d, e, f)
@@ -390,72 +386,7 @@ def tri_tri_intersect(
         return _exact_tri_tri_intersect(a, b, c, d, e, f)
     if _same_side(du) or _same_side(dv):
         return False
-    du0, du1, du2 = du
-    dv0, dv1, dv2 = dv
-    du0du1 = du0 * du1
-    du0du2 = du0 * du2
-    dv0dv1 = dv0 * dv1
-    dv0dv2 = dv0 * dv2
-
-    # Direction of the intersection line.
-    ddir = np.cross(n1, n2)
-    index = int(np.argmax(np.abs(ddir)))
-
-    vp0 = float(a[index])
-    vp1 = float(b[index])
-    vp2 = float(c[index])
-    up0 = float(d[index])
-    up1 = float(e[index])
-    up2 = float(f[index])
-
-    def compute_intervals(
-        vv0: float,
-        vv1: float,
-        vv2: float,
-        w0: float,
-        w1: float,
-        w2: float,
-        w0w1: float,
-        w0w2: float,
-    ):
-        # w0, w1, w2 are the signed plane distances for this triangle;
-        # vv0..vv2 are the projections onto the largest axis of the line.
-        if w0w1 > 0.0:
-            # w0, w1 on the same side; w2 on the other side or on the plane.
-            isect1 = vv2 + (vv0 - vv2) * w2 / (w2 - w0)
-            isect2 = vv2 + (vv1 - vv2) * w2 / (w2 - w1)
-        elif w0w2 > 0.0:
-            isect1 = vv1 + (vv0 - vv1) * w1 / (w1 - w0)
-            isect2 = vv1 + (vv2 - vv1) * w1 / (w1 - w2)
-        elif (w1 * w2 > 0.0) or (w0 != 0.0):
-            isect1 = vv0 + (vv1 - vv0) * w0 / (w0 - w1)
-            isect2 = vv0 + (vv2 - vv0) * w0 / (w0 - w2)
-        elif w1 != 0.0:
-            isect1 = vv1 + (vv0 - vv1) * w1 / (w1 - w0)
-            isect2 = vv1 + (vv2 - vv1) * w1 / (w1 - w2)
-        elif w2 != 0.0:
-            isect1 = vv2 + (vv0 - vv2) * w2 / (w2 - w0)
-            isect2 = vv2 + (vv1 - vv2) * w2 / (w2 - w1)
-        else:
-            # Triangles are coplanar.
-            return None
-        return (min(isect1, isect2), max(isect1, isect2))
-
-    iv1 = compute_intervals(vp0, vp1, vp2, dv0, dv1, dv2, dv0dv1, dv0dv2)
-    if iv1 is None:
-        return _tri_tri_coplanar(a, b, c, d, e, f)
-    iv2 = compute_intervals(up0, up1, up2, du0, du1, du2, du0du1, du0du2)
-    if iv2 is None:
-        return _tri_tri_coplanar(a, b, c, d, e, f)
-
-    gap = max(iv1[0], iv2[0]) - min(iv1[1], iv2[1])
-    scale = max(
-        [abs(value) for value in (vp0, vp1, vp2, up0, up1, up2)]
-        + [abs(value) for value in (*iv1, *iv2)]
-    )
-    if abs(gap) <= 256.0 * float(np.finfo(np.float64).eps) * scale:
-        return _exact_tri_tri_intersect(a, b, c, d, e, f)
-    return _interval_overlap(iv1[0], iv1[1], iv2[0], iv2[1])
+    return _exact_tri_tri_intersect(a, b, c, d, e, f)
 
 
 def segment_triangle_intersect(

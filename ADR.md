@@ -225,8 +225,8 @@ AABB grown by a fixed margin.
 The acceptance is a frozen, versioned gate set (`button-studio-gates/v1`):
 
 1. `body_garment_intersecting_triangles == 0` — exact triangle-triangle
-   intersection (Möller 1997, float64 with exact rational plane/interval
-   fallback for numerically unreliable predicates), candidate search by an
+   intersection (Möller 1997, reliable float64 same-side culling followed by
+   exact rational plane/interval predicates), candidate search by an
    independent bounding-volume hierarchy.
 2. `garment_self_intersecting_triangles == 0` — pairs sharing a vertex or
    edge are tested for intersection beyond the shared simplex (coplanar

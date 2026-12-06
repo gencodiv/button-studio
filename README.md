@@ -58,7 +58,8 @@ A real, runnable **dress-and-inspect** pipeline:
    * **Collision guarantees** (exact, sampling-independent):
      `body_garment_intersecting_triangles` and
      `garment_self_intersecting_triangles` (Möller 1997 triangle-triangle
-     intersection, float64 with exact rational plane/interval fallback; adjacent
+     intersection, reliable float64 same-side culling followed by exact
+     rational predicates; adjacent
      pairs are tested for intersection
      *beyond* their shared vertex/edge, not exempted).
    * **Sampled measurements**: signed clearance at garment vertices **plus**
@@ -283,8 +284,8 @@ The tolerances used and verified by the suite:
 | Contact classification in reports | \|sdf\| ≤ 1e-9 m snapped to 0 |
 
 The core SDF returns exactly `0` only when the query point lies on the
-surface. Exact intersection tests use float64 with exact rational
-plane/interval fallback for unreliable predicates; adjacent pairs
+surface. Exact intersection tests use reliable float64 same-side culling,
+then exact rational plane/interval predicates for every remaining pair; adjacent pairs
 (sharing a vertex or edge) use relative
 `1e-12` coplanarity/transversality guards — below that, configurations are
 numerically indistinguishable from touching at the shared simplex.

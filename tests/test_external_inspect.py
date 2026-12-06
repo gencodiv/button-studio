@@ -813,3 +813,34 @@ def test_output_directory_creation_follows_symlink_before_dot_dot(tmp_path):
     )
     assert (tmp_path / "b" / "new" / "report.json").is_file()
     assert not (tmp_path / "a" / "new").exists()
+
+
+def test_origin_edge_contact_uses_exact_interval_predicate():
+    body = ensure_outward(
+        Mesh(
+            vertices=np.array(
+                [
+                    [-0.125, -0.15, 0.0],
+                    [0.125, 0.15, 0.0],
+                    [0.175, -0.15, 0.225],
+                    [0.17833712675, -0.107970468, 0.20123455875],
+                ]
+            ),
+            faces=np.array(
+                [[0, 1, 2], [0, 2, 3], [2, 1, 3], [1, 0, 3]], dtype=np.int64
+            ),
+        )
+    )
+    garment = Mesh(
+        vertices=np.array(
+            [
+                [-0.0524985, -0.13499775, 0.04499875],
+                [0.0524985, 0.13499775, -0.04499875],
+                [-0.1775, 0.07499825, -0.1799995],
+            ]
+        ),
+        faces=np.array([[0, 1, 2]], dtype=np.int64),
+    )
+    result = inspect(body, garment, InspectConfig(face_sample_scheme="none"))
+    assert set(result.body_garment_intersections) == {(0, 0), (3, 0)}
+    assert not result.passed

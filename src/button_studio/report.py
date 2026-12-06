@@ -126,8 +126,8 @@ def build_report(
             "collision_guarantees": (
                 "body_garment_intersecting_triangles and "
                 "garment_self_intersecting_triangles are EXACT triangle-triangle "
-                "intersection tests (Moeller 1997, float64 with exact rational "
-                "plane/interval fallback for unreliable predicates) — they "
+                "intersection tests (Moeller 1997, reliable float64 same-side "
+                "culling followed by exact rational plane/interval predicates) — they "
                 "hold for the whole surface, not just sample points."
             ),
             "sampled_measurements": (
