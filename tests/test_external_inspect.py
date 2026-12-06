@@ -714,3 +714,63 @@ def test_noncoplanar_edge_to_edge_contact_is_detected():
         [[0.0, 1.0, 0.0], [0.0, 2.0, -1.0], [-1.0, 0.0, -1.0]]
     )
     assert tri_tri_intersect(*first, *second)
+
+
+def test_sliver_normal_uncertainty_does_not_miss_crossing():
+    body = ensure_outward(
+        Mesh(
+            vertices=np.array(
+                [
+                    [0.5632005389288899, 0.09740881967670033, -0.9914480088355841],
+                    [0.5646716095069111, 0.0971052217105389, -0.991963333820349],
+                    [1.4547887467327076, 0.3648426573146649, -1.8843053621105637],
+                    [0.6841123489500801, -0.1827597755528492, -1.5763507751055665],
+                ]
+            ),
+            faces=np.array(
+                [[0, 1, 2], [0, 3, 1], [1, 3, 2], [2, 3, 0]], dtype=np.int64
+            ),
+        )
+    )
+    garment = Mesh(
+        vertices=np.array(
+            [
+                [-0.09849226654816867, -0.56720082270058, -0.4463092824256356],
+                [0.567702303382875, 0.10100929650322721, -0.9947970650288729],
+                [0.3795609282626146, -0.08770129387700284, -0.839897505273068],
+            ]
+        ),
+        faces=np.array([[0, 1, 2]], dtype=np.int64),
+    )
+    result = inspect(body, garment, InspectConfig(face_sample_scheme="none"))
+    assert {pair[0] for pair in result.body_garment_intersections} == {0, 1}
+
+
+def test_sliver_normal_uncertainty_does_not_create_crossing():
+    body = ensure_outward(
+        Mesh(
+            vertices=np.array(
+                [
+                    [-0.9884130453760204, 0.40376563356503664, -0.29192741135058115],
+                    [-0.9878252760210586, 0.4032704028213079, -0.2938046335608228],
+                    [-1.9414281107509677, -0.3009051665523285, 0.5781650261257342],
+                    [-0.9317586430677351, -0.1038482752890133, 0.1865238086681691],
+                ]
+            ),
+            faces=np.array(
+                [[0, 1, 2], [0, 3, 1], [1, 3, 2], [2, 3, 0]], dtype=np.int64
+            ),
+        )
+    )
+    garment = Mesh(
+        vertices=np.array(
+            [
+                [-0.42904925773025515, -0.03869727412259105, 0.26163936157987555],
+                [-1.2595601120150144, 0.6182231032872416, -0.5621402190156484],
+                [-0.7284838199798138, 0.19815052218796111, -0.03536828961226896],
+            ]
+        ),
+        faces=np.array([[0, 1, 2]], dtype=np.int64),
+    )
+    result = inspect(body, garment, InspectConfig(face_sample_scheme="none"))
+    assert result.body_garment_intersections == []

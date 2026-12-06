@@ -487,8 +487,8 @@ triangle whose three vertices are each +1 mm outside, hand-calculated region
 percentiles, GLB extras above the colour saturation limit,
 open/non-finite/degenerate geometry, unknown units, out-of-range region
 indices, output aliases, float32 overflow, cancelled normals, coplanar
-plane-distance cancellation, and signed-volume cancellation under large
-translation. The CLI smoke fixture is a 2 m box and a
+plane-distance cancellation, sliver-normal uncertainty, and signed-volume
+cancellation under large translation. The CLI smoke fixture is a 2 m box and a
 concentric 2.02 m box in MM/Z-up: each garment corner is 10 mm beyond the body
 on all three axes, independently giving `sqrt(3) × 10 = 17.320508… mm` vertex
 clearance and zero surface intersections.

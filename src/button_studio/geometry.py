@@ -249,11 +249,41 @@ def _plane_distances(normal, origin, points) -> List[float]:
     return [float(np.dot(normal, point - origin)) for point in points]
 
 
-def _plane_side_unreliable(normal, origin, points, distances) -> bool:
+def _normal_error_bound(a, b, c) -> np.ndarray:
+    ab = b - a
+    ac = c - a
+    eps = float(np.finfo(np.float64).eps)
+    ab_error = 2.0 * eps * (np.abs(a) + np.abs(b))
+    ac_error = 2.0 * eps * (np.abs(a) + np.abs(c))
+    errors = []
+    for first, second in ((1, 2), (2, 0), (0, 1)):
+        p, q = ab[first], ac[second]
+        r, s = ab[second], ac[first]
+        pq_error = (
+            abs(q) * ab_error[first]
+            + abs(p) * ac_error[second]
+            + ab_error[first] * ac_error[second]
+            + eps * abs(p * q)
+        )
+        rs_error = (
+            abs(s) * ab_error[second]
+            + abs(r) * ac_error[first]
+            + ab_error[second] * ac_error[first]
+            + eps * abs(r * s)
+        )
+        errors.append(64.0 * (pq_error + rs_error))
+    return np.asarray(errors, dtype=np.float64)
+
+
+def _plane_side_unreliable(
+    normal, normal_error, origin, points, distances
+) -> bool:
     error_factor = 64.0 * float(np.finfo(np.float64).eps)
     for point, distance in zip(points, distances):
-        scale = float(np.sum(np.abs(normal * (point - origin))))
-        if abs(distance) <= error_factor * scale:
+        offset = point - origin
+        scale = float(np.sum(np.abs(normal * offset)))
+        normal_uncertainty = float(np.sum(normal_error * np.abs(offset)))
+        if abs(distance) <= error_factor * scale + normal_uncertainty:
             return True
     return False
 
@@ -349,11 +379,13 @@ def tri_tri_intersect(
     second = (d, e, f)
     n1 = np.cross(b - a, c - a)
     n2 = np.cross(e - d, f - d)
+    n1_error = _normal_error_bound(a, b, c)
+    n2_error = _normal_error_bound(d, e, f)
     du = _plane_distances(n1, a, second)
     dv = _plane_distances(n2, d, first)
-    unreliable = _plane_side_unreliable(n1, a, second, du) or _plane_side_unreliable(
-        n2, d, first, dv
-    )
+    unreliable = _plane_side_unreliable(
+        n1, n1_error, a, second, du
+    ) or _plane_side_unreliable(n2, n2_error, d, first, dv)
     if unreliable:
         return _exact_tri_tri_intersect(a, b, c, d, e, f)
     if _same_side(du) or _same_side(dv):
