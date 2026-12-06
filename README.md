@@ -367,9 +367,12 @@ geometry *back* rather than hashing pixels.
 v0.2.0 adds sound floating-point fast filters (per-triangle AABB pruning,
 exact shared-vertex acceptance, provable plane/box separation with subnormal
 floors, and nearest-query box lower bounds) in front of the exact rational
-predicates. Boolean intersection predicates match the exact rational reference,
-and nearest-query and inspection outputs match the pre-optimization pipeline
-bit-for-bit on the same CPU/BLAS path (`tests/test_fast_path_equivalence.py`).
+predicates. Boolean intersection predicates match the exact rational reference
+(for non-degenerate triangles) and frozen CPU-independent digests, nearest-query
+outputs match the unfiltered pre-v0.2.0 BVH traversal bit-for-bit on the host
+CPU, and `inspect()` tests verify exact intersection counts, gate verdicts,
+analytic clearances, and same-host determinism
+(`tests/test_fast_path_equivalence.py`).
 Measured on CPython 3.12 / NumPy 2.x (Linux x86-64):
 
 | Workload | v0.1.0 | v0.2.0 | Speedup |

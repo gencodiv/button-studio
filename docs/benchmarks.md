@@ -2,9 +2,12 @@
 
 v0.2.0 adds conservative floating-point fast filters in front of the exact
 rational arithmetic. **Boolean intersection predicates agree with the exact
-rational reference**, and **nearest-query and inspection outputs match the
-pre-optimization implementation bit-for-bit on the same CPU/BLAS path**
-(verified in `tests/test_fast_path_equivalence.py`, including tie-breaking).
+rational reference** (for non-degenerate triangles, pinned by frozen
+CPU-independent digests), **nearest-query outputs match the unfiltered
+pre-v0.2.0 BVH traversal bit-for-bit on the host CPU** (including
+tie-breaking), and **full `inspect()` checks verify exact intersection counts,
+gate verdicts, analytic clearances, and same-host byte-determinism**
+(`tests/test_fast_path_equivalence.py`).
 Note that float64 BLAS reductions used in nearest-point arithmetic can differ
 by 1 ULP across CPU ISA paths (such as AVX2 vs AVX-512), so the test suite
 compares the optimized BVH traversal directly against the unfiltered reference

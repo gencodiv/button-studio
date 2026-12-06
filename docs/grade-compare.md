@@ -92,22 +92,25 @@ computed over the canonical JSON payload like the single-size reports.
 ```python
 from button_studio import GradeSize, compare_grades, load_grade_manifest
 
-sizes = load_grade_manifest("examples/grade_manifest.json")
+manifest = "examples/grade_manifest.json"
+sizes = load_grade_manifest(manifest)
 # or build them directly:
 # sizes = [GradeSize("S", "body.obj", "garment_S.obj", "mm", "z"), ...]
 
-out = compare_grades(sizes, "out-grade")
+out = compare_grades(sizes, "out-grade", manifest_path=manifest)
 print(out.passed)                       # overall gate verdict
 print(out.report["deltas"])             # size-to-size deltas
 print(out.report["sizes"][0]["worst_region"])
 ```
 
-`compare_grades` checks every input path (including `--manifest` and every
-size's body, garment, and regions) against every requested output path
-(per-size `.report.json`, optional `--out-glb` `.glb`, and optional `--json`
-comparison report) before writing a single file, refusing any alias with a
-typed `ValidationError`. `button_studio.grade.write_comparison_report` enforces
-the same full alias check.
+`compare_grades` checks every size's input paths (`body`, `garment`, and
+`regions`), plus `manifest_path` when supplied, against every requested
+per-size output path (`.report.json` and optional `--out-glb` `.glb`) before
+writing a single file, refusing any alias with a typed `ValidationError`. The
+CLI passes `--manifest` automatically and additionally preflights `--json`
+against all inputs (including the manifest) and per-size outputs before
+calling `compare_grades`. `button_studio.grade.write_comparison_report`
+enforces the same full alias check when given `write_glb` and `manifest_path`.
 
 ## Guarantees
 
