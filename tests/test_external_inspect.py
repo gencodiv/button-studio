@@ -957,3 +957,29 @@ def test_sliver_body_vertex_clearance_snaps_to_contact():
     )
     result = inspect(body, garment, InspectConfig(face_sample_scheme="none"))
     np.testing.assert_array_equal(result.clearance_mm, [0.0, 0.0, 0.0])
+
+
+def test_bvh_recomputes_final_sliver_closest_point_exactly():
+    a = np.array([0.0, 0.0, 0.0])
+    b = np.array([1.0, 0.3, 0.0])
+    c = np.array([0.75, 0.225003, 0.0])
+    body = ensure_outward(
+        Mesh(
+            vertices=np.array([a, b, c, [0.0, 0.0, 1.0]]),
+            faces=np.array(
+                [[0, 2, 1], [0, 1, 3], [1, 2, 3], [2, 0, 3]], dtype=np.int64
+            ),
+        )
+    )
+    garment = Mesh(
+        vertices=np.array(
+            [
+                (3 * b + 7 * c) / 32.0 + [0.0, 0.0, 5e-10],
+                (4 * b + 7 * c) / 32.0 + [0.0, 0.0, 5e-10],
+                (3 * b + 8 * c) / 32.0 + [0.0, 0.0, 5e-10],
+            ]
+        ),
+        faces=np.array([[0, 1, 2]], dtype=np.int64),
+    )
+    result = inspect(body, garment, InspectConfig(face_sample_scheme="none"))
+    np.testing.assert_array_equal(result.clearance_mm, [0.0, 0.0, 0.0])

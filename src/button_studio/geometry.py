@@ -704,6 +704,39 @@ class BVH:
                     visit(node.left)
 
         visit(self.root)
+        extent = self.root.hi - self.root.lo
+        mesh_scale = float(np.dot(extent, extent))
+        if best_fi >= 0 and best_d2 <= 1e-6 * mesh_scale:
+            a = self.vertices[self.faces[best_fi, 0]]
+            b = self.vertices[self.faces[best_fi, 1]]
+            c = self.vertices[self.faces[best_fi, 2]]
+            best_q, best_d2 = _exact_point_triangle_closest(p, a, b, c)
+
+            def visit_exact(node: Optional[BVHNode]) -> None:
+                nonlocal best_fi, best_d2, best_q
+                if node is None or _aabb_sq_distance(p, node.lo, node.hi) > best_d2:
+                    return
+                if node.triangles is not None:
+                    for t in node.triangles:
+                        a = self.vertices[self.faces[t, 0]]
+                        b = self.vertices[self.faces[t, 1]]
+                        c = self.vertices[self.faces[t, 2]]
+                        q, dist2 = _exact_point_triangle_closest(p, a, b, c)
+                        if dist2 < best_d2:
+                            best_fi = t
+                            best_d2 = dist2
+                            best_q = q
+                    return
+                dl = _aabb_sq_distance(p, node.left.lo, node.left.hi)
+                dr = _aabb_sq_distance(p, node.right.lo, node.right.hi)
+                if dl <= dr:
+                    visit_exact(node.left)
+                    visit_exact(node.right)
+                else:
+                    visit_exact(node.right)
+                    visit_exact(node.left)
+
+            visit_exact(self.root)
         return best_fi, float(best_d2), best_q
 
     def ray_crossings(self, origin: Vector3, direction: Vector3) -> List[float]:
