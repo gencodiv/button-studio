@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 
 import numpy as np
@@ -12,6 +13,13 @@ from . import __version__
 from .body import make_mannequin
 from .external import inspect_external_meshes
 from .garment import GarmentSpec
+from .grade import (
+    compare_grades,
+    load_grade_manifest,
+    parse_paired_size,
+    validate_comparison_path,
+    write_comparison_report,
+)
 from .inspect import InspectConfig
 from .mesh import Mesh, ValidationError, validate_body
 from .pipeline import dress_and_inspect
@@ -95,6 +103,91 @@ def cmd_inspect_meshes(args: argparse.Namespace) -> int:
     return 0 if out.result.passed else 1
 
 
+def _grade_mm(value) -> str:
+    return f"{value:.4f}" if value is not None else "n/a"
+
+
+def _print_grade_summary(out, out_dir: str) -> None:
+    report = out.report
+    sizes = report["sizes"]
+    print(f"grade comparison: {len(sizes)} size(s)")
+    print(
+        f"{'size':<8} {'verdict':<7} {'min(mm)':>10} {'median(mm)':>11} "
+        f"{'p05(mm)':>10} {'p95(mm)':>10} {'pen.vtx':>8} {'pairs':>6}  worst region"
+    )
+    for entry in sizes:
+        clearance = entry["vertex_clearance"]
+        worst = entry["worst_region"]
+        worst_text = worst["name"] if worst is not None else "n/a"
+        print(
+            f"{entry['size']:<8} {entry['verdict'].upper():<7} "
+            f"{_grade_mm(clearance['min_mm']):>10} "
+            f"{_grade_mm(clearance['median_mm']):>11} "
+            f"{_grade_mm(clearance['p05_mm']):>10} "
+            f"{_grade_mm(clearance['p95_mm']):>10} "
+            f"{clearance['penetration_vertex_count']:>8} "
+            f"{entry['surface_intersection_pair_count']:>6}  {worst_text}"
+        )
+    for entry in sizes:
+        if entry["failing_gates"]:
+            print(
+                f"  {entry['size']} failing gates: "
+                + ", ".join(entry["failing_gates"])
+            )
+    if report["deltas"]:
+        print("deltas (consecutive sizes):")
+        for delta in report["deltas"]:
+            print(
+                f"  {delta['from']} -> {delta['to']}: "
+                f"min clearance {delta['min_clearance_delta_mm']:+.4f} mm, "
+                f"median clearance {delta['median_clearance_delta_mm']:+.4f} mm, "
+                f"penetrating vertices {delta['penetration_vertex_count_delta']:+d}, "
+                f"intersection pairs {delta['surface_intersection_pair_count_delta']:+d}"
+            )
+    overall = report["overall"]
+    print(
+        f"overall: {'PASS' if overall['passed'] else 'FAIL'} "
+        f"({overall['passed_count']}/{overall['size_count']} sizes)"
+    )
+    if overall["failing_sizes"]:
+        print("failing sizes: " + ", ".join(overall["failing_sizes"]))
+    print(f"digest: {report['provenance']['digest']}")
+    outputs = ", ".join(
+        os.path.join(out_dir, entry["report_file"]) for entry in sizes
+    )
+    print(f"outputs: {outputs}")
+
+
+def cmd_grade_compare(args: argparse.Namespace) -> int:
+    if args.manifest and args.size:
+        raise ValidationError("use either --manifest or --size, not both")
+    if args.manifest:
+        if args.unit is not None or args.up_axis is not None or args.regions:
+            raise ValidationError(
+                "--unit, --up-axis, and --regions apply to --size inputs only; "
+                "declare them in the manifest instead"
+            )
+        sizes = load_grade_manifest(args.manifest)
+    elif args.size:
+        if args.unit is None or args.up_axis is None:
+            raise ValidationError("--size requires --unit and --up-axis")
+        sizes = [
+            parse_paired_size(text, args.unit, args.up_axis, args.regions)
+            for text in args.size
+        ]
+    else:
+        raise ValidationError(
+            "grade-compare needs --manifest or at least one --size"
+        )
+    if args.json:
+        validate_comparison_path(args.json, sizes, args.out_dir)
+    out = compare_grades(sizes, args.out_dir, write_glb=args.out_glb)
+    _print_grade_summary(out, args.out_dir)
+    if args.json:
+        write_comparison_report(out.report, args.json, sizes, args.out_dir)
+    return 0 if out.passed else 1
+
+
 def cmd_validate_body(args: argparse.Namespace) -> int:
     with open(args.mesh_json, "r") as fh:
         data = json.load(fh)
@@ -165,6 +258,28 @@ def build_parser() -> argparse.ArgumentParser:
     im.add_argument("--out-report", required=True, help="output inspection JSON")
     im.add_argument("--out-glb", help="optional GLB with clearance and region extras")
     im.set_defaults(func=cmd_inspect_meshes)
+
+    gc = sub.add_parser(
+        "grade-compare", help="compare garment fit across multiple sizes"
+    )
+    gc.add_argument("--manifest", help="JSON grade manifest (sizes list)")
+    gc.add_argument(
+        "--size",
+        action="append",
+        metavar="NAME=BODY:GARMENT",
+        help="paired size input; repeat for each size",
+    )
+    gc.add_argument("--unit", choices=["m", "cm", "mm"], help="unit for --size inputs")
+    gc.add_argument("--up-axis", choices=["y", "z"], help="up axis for --size inputs")
+    gc.add_argument("--regions", help="JSON region definitions shared by --size inputs")
+    gc.add_argument(
+        "--out-dir", default="out-grade", help="output directory for per-size reports"
+    )
+    gc.add_argument("--json", help="write the structured comparison report to this path")
+    gc.add_argument(
+        "--out-glb", action="store_true", help="also write a per-size clearance GLB"
+    )
+    gc.set_defaults(func=cmd_grade_compare)
 
     vb = sub.add_parser("validate-body", help="validate a body mesh from a JSON file")
     vb.add_argument("mesh_json", help="JSON file with 'vertices' and 'faces' arrays (metres)")

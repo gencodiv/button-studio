@@ -11,6 +11,7 @@
   <a href="#what-it-ships">Pipeline</a> ·
   <a href="#install">Install</a> ·
   <a href="#quick-start">Quick start</a> ·
+  <a href="#graded-size-comparison">Grades</a> ·
   <a href="#units-and-scale">Units</a> ·
   <a href="#testing-and-tolerance">Tests</a> ·
   <a href="ADR.md">ADR</a>
@@ -33,7 +34,7 @@ same numbers on any machine.
 
 ## Status
 
-The Python library measures signed distance from a synthetic mannequin or an external closed body mesh. The CLI inspects garments and exports clearance reports and colour-coded GLBs with numerical extras.
+The Python library measures signed distance from a synthetic mannequin or an external closed body mesh. The CLI inspects garments, compares graded size runs, and exports clearance reports and colour-coded GLBs with numerical extras.
 
 <p align="center">
   <img src="assets/button-studio-3d.png" alt="Three-panel 3D WebGL render from button_studio: watertight 2,306-vertex synthetic mannequin with height-band regions (hem, hip, waist, bust, neck), +12 mm normal-offset ease shell with SDF contour rings, and verified SignedDistanceField query vectors showing +162.66 mm ease at [0, 1.15, 0.30] and -116.47 mm interior penetration at [0, 0.90, 0.00]" width="840">
@@ -206,6 +207,37 @@ distance statistics.
 `extras.button_studio.regions` from the garment GLB mesh for numerical values;
 these extras retain values beyond the colour limit.
 
+## Graded size comparison
+
+`grade-compare` compares a garment design across several sizes (S, M, L, …)
+in one run. Every size goes through the unchanged `inspect-meshes` pipeline;
+the command aggregates per-size metrics, gate verdicts, worst regions, and
+consecutive size-to-size deltas into a deterministic comparison report.
+
+```bash
+button-studio grade-compare \
+  --manifest examples/grade_manifest.json \
+  --out-dir out-grade \
+  --json out-grade/comparison.json
+```
+
+The shipped manifest grades three garment boxes (5, 10, 15 mm per-face ease)
+over the same 2 m body box; every size passes and the minimum clearance grows
+by `sqrt(3) × 5 mm` per step. Paired inputs work without a manifest:
+
+```bash
+button-studio grade-compare \
+  --size S=body.obj:garment_S.obj --size M=body.obj:garment_M.obj \
+  --unit mm --up-axis z --out-dir out-grade --json comparison.json
+```
+
+The text table prints per-size clearance, penetration counts, intersection
+counts, and the worst region; `--json` writes the structured report
+(`button-studio-grade-comparison/1`) with a provenance digest. Exit code is
+`0` only when every size passes its gates. Full manifest schema, report
+fields, and Python API (`compare_grades`, `load_grade_manifest`, `GradeSize`):
+[`docs/grade-compare.md`](docs/grade-compare.md).
+
 ## Python API
 
 ```python
@@ -246,6 +278,12 @@ button-studio inspect-meshes --body BODY.obj --garment GARMENT.obj
                              --unit {m,cm,mm} --up-axis {y,z}
                              [--regions regions.json]
                              --out-report report.json [--out-glb fit.glb]
+
+button-studio grade-compare (--manifest sizes.json |
+                             --size NAME=BODY:GARMENT [--size ...]
+                             --unit {m,cm,mm} --up-axis {y,z})
+                            [--regions regions.json] [--out-dir DIR]
+                            [--json comparison.json] [--out-glb]
 
 button-studio validate-body <mesh.json>
 ```
@@ -314,10 +352,33 @@ lattice in both the single-point and batch APIs, coarse-sphere sharp-vertex
 membership, the vertex-vs-collision-gate crossing case, invalid-body rejection
 (including pinched vertex links, disconnected/nested/overlapping shells, and
 faces crossing beyond a shared vertex), determinism of the report digest
-against a frozen expected value, and GLB read-back. Geometric tolerances are
+against a frozen expected value, and GLB read-back. The v0.2.0 fast paths are
+pinned by `tests/test_fast_path_equivalence.py`: bit-identical behavior
+digests frozen against the pre-optimization implementation on random,
+adversarial, and fixture corpora, plus direct comparison with the pure-exact
+rational reference. `tests/test_grade_compare.py` covers the graded
+comparison library API, manifest validation, and CLI contract. Geometric tolerances are
 stated explicitly above and in the tests. Image hashes are deliberately
 avoided — the visual export is a vertex-coloured `.glb`, and tests read the
 geometry *back* rather than hashing pixels.
+
+## Performance
+
+v0.2.0 adds sound floating-point fast filters (per-triangle AABB pruning,
+exact shared-vertex acceptance, provable plane/box separation, nearest-query
+box lower bounds) in front of the exact rational predicates. Results are
+unchanged bit-for-bit — the frozen digest and dedicated equivalence tests
+verify it. Measured on CPython 3.12 / NumPy 2.x (Linux x86-64):
+
+| Workload | v0.1.0 | v0.2.0 | Speedup |
+| --- | --- | --- | --- |
+| Full test suite | 304.84 s (146 tests) | 68.79 s (200 tests) | 4.43× |
+| `inspect-meshes`, 8,832-face sphere + offset shell | 58.19 s | 12.11 s | 4.81× |
+| `dress-and-inspect` default mannequin fixture | 18.49 s | 3.55 s | 5.20× |
+| `dress-and-inspect` contact fixture (ease = 0) | 30.16 s | 4.82 s | 6.25× |
+
+Methodology, the filter list, and the equivalence corpora:
+[`docs/benchmarks.md`](docs/benchmarks.md).
 
 ## Limitations
 
