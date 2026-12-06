@@ -774,3 +774,42 @@ def test_sliver_normal_uncertainty_does_not_create_crossing():
     )
     result = inspect(body, garment, InspectConfig(face_sample_scheme="none"))
     assert result.body_garment_intersections == []
+
+
+def test_thin_garment_edge_crossing_is_not_filtered_out():
+    body = ensure_outward(
+        Mesh(
+            vertices=np.array(
+                [[0.0, 0.0, 0.0], [0.1, 0.3, 1.0], [-1.0, -3.0, 1.0], [-1.0, 1.0, 0.5]]
+            ),
+            faces=np.array(
+                [[0, 1, 2], [0, 2, 3], [2, 1, 3], [1, 0, 3]], dtype=np.int64
+            ),
+        )
+    )
+    garment = Mesh(
+        vertices=np.array(
+            [[3.65e-17, 1e-16, 0.25], [3.44e-17, 1e-16, 0.25], [4.11e-17, 1e-16, 0.8]]
+        ),
+        faces=np.array([[0, 1, 2]], dtype=np.int64),
+    )
+    result = inspect(body, garment, InspectConfig(face_sample_scheme="none"))
+    assert result.body_garment_intersections == [(0, 0)]
+
+
+def test_output_directory_creation_follows_symlink_before_dot_dot(tmp_path):
+    body = make_box((1.0, 1.0, 1.0))
+    garment = make_box((1.01, 1.01, 1.01))
+    body_path = tmp_path / "body.obj"
+    garment_path = tmp_path / "garment.obj"
+    _write_obj(body_path, body)
+    _write_obj(garment_path, garment)
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b" / "sub").mkdir(parents=True)
+    os.symlink("../b/sub", tmp_path / "a" / "link")
+    report_path = tmp_path / "a" / "link" / ".." / "new" / "report.json"
+    inspect_external_meshes(
+        str(body_path), str(garment_path), "m", "y", str(report_path)
+    )
+    assert (tmp_path / "b" / "new" / "report.json").is_file()
+    assert not (tmp_path / "a" / "new").exists()

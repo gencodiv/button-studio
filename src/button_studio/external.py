@@ -215,7 +215,7 @@ def inspect_external_meshes(
             "surface_intersection_count": len(intersecting_garment_faces),
             "regions": regions,
         }
-        glb_directory = os.path.dirname(os.path.abspath(out_glb))
+        glb_directory = os.path.dirname(os.path.realpath(out_glb))
         os.makedirs(glb_directory, exist_ok=True)
         write_glb(
             garment,
@@ -225,7 +225,7 @@ def inspect_external_meshes(
             garment_extras=extras,
         )
 
-    report_directory = os.path.dirname(os.path.abspath(out_report))
+    report_directory = os.path.dirname(os.path.realpath(out_report))
     os.makedirs(report_directory, exist_ok=True)
     write_report(report, out_report)
     return ExternalInspectionOutput(
