@@ -438,16 +438,16 @@ def _coplanar_overlap_area(
 
     Projects onto the axis-aligned plane that maximises the triangle area,
     clips triangle ``abc`` against the half-planes of ``def``
-    (Sutherland-Hodgman), and returns the shoelace area of the overlap
-    polygon. The shared simplex (vertex or edge) has zero area, so any
+    (Sutherland-Hodgman) in exact rational arithmetic, and returns the exact
+    shoelace area of the overlap polygon. The shared simplex has zero area, so any
     positive overlap is intersection beyond it.
     """
     normal = _exact_normal(a, b, c)
     axis = max(range(3), key=lambda index: abs(normal[index]))
     ax = [i for i in range(3) if i != axis]
 
-    def proj(p: Vector3) -> Tuple[float, float]:
-        return (float(p[ax[0]]), float(p[ax[1]]))
+    def proj(p: Vector3) -> Tuple[Fraction, Fraction]:
+        return (Fraction(float(p[ax[0]])), Fraction(float(p[ax[1]])))
 
     A = [proj(a), proj(b), proj(c)]
     B = [proj(d), proj(e), proj(f)]
@@ -456,7 +456,7 @@ def _coplanar_overlap_area(
     B = [(point[0] - origin[0], point[1] - origin[1]) for point in B]
 
     def signed_area(poly) -> float:
-        return 0.5 * sum(
+        return Fraction(1, 2) * sum(
             poly[i][0] * poly[(i + 1) % len(poly)][1]
             - poly[(i + 1) % len(poly)][0] * poly[i][1]
             for i in range(len(poly))
@@ -488,7 +488,7 @@ def _coplanar_overlap_area(
     for i in range(3):
         poly = clip(poly, B[i], B[(i + 1) % 3])
         if len(poly) < 3:
-            return 0.0
+            return Fraction(0)
     return abs(signed_area(poly))
 
 

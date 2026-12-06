@@ -882,3 +882,22 @@ def test_translated_adjacent_coplanar_overlap_is_not_lost():
     result = inspect(body, garment, InspectConfig(face_sample_scheme="none"))
     assert result.garment_self_intersections == [(0, 1)]
     assert not result.passed
+
+
+def test_exact_adjacent_clipping_preserves_distinct_projected_vertices():
+    garment = Mesh(
+        vertices=np.array(
+            [
+                [1.0, 1.0, 0.0],
+                [0.0, 0.0, 0.0],
+                [0.125, 0.12500000000000011, 0.0],
+                [0.0, 1.3877787807814457e-17, 0.0],
+                [0.125, 0.125, 0.0],
+            ]
+        ),
+        faces=np.array([[0, 1, 2], [1, 3, 4]], dtype=np.int64),
+    )
+    body = make_box((1.1, 1.1, 0.125), (1.0, 1.0, -0.25))
+    result = inspect(body, garment, InspectConfig(face_sample_scheme="none"))
+    assert result.garment_self_intersections == [(0, 1)]
+    assert not result.passed
