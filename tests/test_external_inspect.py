@@ -915,3 +915,45 @@ def test_exact_adjacent_coplanarity_does_not_depend_on_float_normals():
     result = inspect(body, garment, InspectConfig(face_sample_scheme="none"))
     assert result.garment_self_intersections == [(0, 1)]
     assert not result.passed
+
+
+def test_noncoplanar_shared_edge_is_proper_despite_float_normals():
+    garment = Mesh(
+        vertices=np.array(
+            [
+                [-1.0, -1.0, 0.0],
+                [1.0, 1.0, 0.0],
+                [0.0, 0.0, 2.0**-60],
+                [0.0, 2.0**-55, 2.0**-60],
+            ]
+        ),
+        faces=np.array([[0, 1, 2], [0, 3, 1]], dtype=np.int64),
+    )
+    body = make_box((2.0, 2.0, 0.5), (0.0, 0.0, -1.5))
+    result = inspect(body, garment, InspectConfig(face_sample_scheme="none"))
+    assert result.garment_self_intersections == []
+
+
+def test_sliver_body_vertex_clearance_snaps_to_contact():
+    body = ensure_outward(
+        Mesh(
+            vertices=np.array(
+                [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1e-8, 0.0], [1.0, 0.0, 1.0]]
+            ),
+            faces=np.array(
+                [[0, 2, 1], [0, 1, 3], [1, 2, 3], [2, 0, 3]], dtype=np.int64
+            ),
+        )
+    )
+    garment = Mesh(
+        vertices=np.array(
+            [
+                [0.75, 5e-9, -5e-10],
+                [0.77, 5e-9, -5e-10],
+                [0.76, 5.2e-9, -5e-10],
+            ]
+        ),
+        faces=np.array([[0, 1, 2]], dtype=np.int64),
+    )
+    result = inspect(body, garment, InspectConfig(face_sample_scheme="none"))
+    np.testing.assert_array_equal(result.clearance_mm, [0.0, 0.0, 0.0])

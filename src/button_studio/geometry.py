@@ -39,6 +39,73 @@ def triangle_area(a: Vector3, b: Vector3, c: Vector3) -> float:
     return 0.5 * float(np.linalg.norm(triangle_normal(a, b, c)))
 
 
+def _exact_point_triangle_closest(
+    p: Vector3, a: Vector3, b: Vector3, c: Vector3
+) -> Tuple[np.ndarray, float]:
+    pv = [Fraction(float(value)) for value in p]
+    av = [Fraction(float(value)) for value in a]
+    bv = [Fraction(float(value)) for value in b]
+    cv = [Fraction(float(value)) for value in c]
+
+    def subtract(first, second):
+        return [first[index] - second[index] for index in range(3)]
+
+    def dot(first, second):
+        return sum(first[index] * second[index] for index in range(3))
+
+    ab = subtract(bv, av)
+    ac = subtract(cv, av)
+    ap = subtract(pv, av)
+    d1 = dot(ab, ap)
+    d2 = dot(ac, ap)
+    if d1 <= 0 and d2 <= 0:
+        q = av
+    else:
+        bp = subtract(pv, bv)
+        d3 = dot(ab, bp)
+        d4 = dot(ac, bp)
+        if d3 >= 0 and d4 <= d3:
+            q = bv
+        else:
+            vc = d1 * d4 - d3 * d2
+            if vc <= 0 and d1 >= 0 and d3 <= 0:
+                v = d1 / (d1 - d3)
+                q = [av[index] + v * ab[index] for index in range(3)]
+            else:
+                cp = subtract(pv, cv)
+                d5 = dot(ab, cp)
+                d6 = dot(ac, cp)
+                if d6 >= 0 and d5 <= d6:
+                    q = cv
+                else:
+                    vb = d5 * d2 - d1 * d6
+                    if vb <= 0 and d2 >= 0 and d6 <= 0:
+                        w = d2 / (d2 - d6)
+                        q = [av[index] + w * ac[index] for index in range(3)]
+                    else:
+                        va = d3 * d6 - d5 * d4
+                        if va <= 0 and (d4 - d3) >= 0 and (d5 - d6) >= 0:
+                            w = (d4 - d3) / ((d4 - d3) + (d5 - d6))
+                            q = [
+                                bv[index] + w * (cv[index] - bv[index])
+                                for index in range(3)
+                            ]
+                        else:
+                            denom = va + vb + vc
+                            v = vb / denom
+                            w = vc / denom
+                            q = [
+                                av[index] + v * ab[index] + w * ac[index]
+                                for index in range(3)
+                            ]
+    offset = subtract(pv, q)
+    distance_squared = dot(offset, offset)
+    return (
+        np.asarray([float(value) for value in q], dtype=np.float64),
+        float(distance_squared),
+    )
+
+
 def point_triangle_closest(
     p: Vector3, a: Vector3, b: Vector3, c: Vector3
 ) -> Tuple[np.ndarray, float]:
@@ -46,11 +113,19 @@ def point_triangle_closest(
 
     Returns ``(q, dist2)`` where ``q`` is the closest surface point and
     ``dist2`` the squared distance. Uses the region-classification method from
-    Ericson, *Real-Time Collision Detection* (2004), section 5.1.5.
+    Ericson, *Real-Time Collision Detection* (2004), section 5.1.5, with an
+    exact rational fallback for poorly conditioned triangles.
     """
     ab = b - a
     ac = c - a
     ap = p - a
+    bc = c - b
+    edge_scale = max(
+        float(np.dot(ab, ab)), float(np.dot(ac, ac)), float(np.dot(bc, bc))
+    )
+    normal_scale = float(np.linalg.norm(np.cross(ab, ac)))
+    if 0.0 < normal_scale <= 1e-6 * edge_scale:
+        return _exact_point_triangle_closest(p, a, b, c)
 
     d1 = float(np.dot(ab, ap))
     d2 = float(np.dot(ac, ap))
@@ -529,6 +604,8 @@ def adjacent_tri_tri_improper(
     ):
         area = _coplanar_overlap_area(a, b, c, d, e, f)
         return area > 0.0
+    if n_shared >= 2:
+        return False
     n1 = np.cross(b - a, c - a)
     n2 = np.cross(e - d, f - d)
     l1 = float(np.linalg.norm(n1))
@@ -537,8 +614,6 @@ def adjacent_tri_tri_improper(
     if sin_angle <= 1e-12:
         area = _coplanar_overlap_area(a, b, c, d, e, f)
         return area > 1e-12 * 0.5 * max(l1, l2)
-    if n_shared >= 2:
-        return False
     scale = float(np.sqrt(max(l1, l2)))
     tol = 1e-9 * scale
     # The common line cuts each triangle in a segment starting at the
