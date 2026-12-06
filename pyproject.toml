@@ -7,7 +7,7 @@ name = "button-studio"
 version = "0.1.0"
 description = "Deterministic signed-distance gauge for 3D garment fitting: dress-and-inspect with clearance, contact, and penetration measurement."
 readme = "README.md"
-license = { text = "MIT" }
+license = { text = "AGPL-3.0-only" }
 requires-python = ">=3.9"
 authors = [{ name = "Genco Divrikli" }]
 keywords = ["garment", "fitting", "signed-distance", "gltf", "mesh", "deterministic"]
