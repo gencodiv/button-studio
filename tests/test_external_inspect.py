@@ -377,6 +377,18 @@ def test_output_paths_cannot_alias_inputs_or_each_other(tmp_path):
                 regions_path=str(regions_path),
                 out_glb=str(alias),
             )
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b" / "sub").mkdir(parents=True)
+    os.symlink("../b/sub", tmp_path / "a" / "link")
+    with pytest.raises(ValidationError, match="aliases"):
+        inspect_external_meshes(
+            str(body_path),
+            str(garment_path),
+            "m",
+            "y",
+            str(tmp_path / "b" / "out"),
+            out_glb=str(tmp_path / "a" / "link" / ".." / "out"),
+        )
     assert body_path.read_bytes() == original
 
 
@@ -386,6 +398,17 @@ def test_glb_export_rejects_float32_position_overflow(tmp_path):
     path = tmp_path / "overflow.glb"
     with pytest.raises(ValidationError, match="float32"):
         write_glb(garment, np.zeros((8, 3)), body, str(path))
+    assert not path.exists()
+
+
+def test_glb_export_rejects_float32_quantization_degeneracy(tmp_path):
+    translation = np.array([float(2**26), 0.0, 0.0])
+    body = make_box((1.0, 1.0, 1.0))
+    translated_body = Mesh(vertices=body.vertices + translation, faces=body.faces)
+    garment = Mesh(vertices=body.vertices + translation + 0.01, faces=body.faces)
+    path = tmp_path / "quantized.glb"
+    with pytest.raises(ValidationError, match="quantization.*degenerate"):
+        write_glb(garment, np.zeros((8, 3)), translated_body, str(path))
     assert not path.exists()
 
 
@@ -627,3 +650,27 @@ def test_extreme_external_geometry_raises_typed_validation_error(tmp_path):
         inspect_external_meshes(
             str(body_path), str(garment_path), "m", "y", str(tmp_path / "report.json")
         )
+
+
+def test_exact_interval_fallback_catches_edge_crossing_inside_base():
+    body = ensure_outward(
+        Mesh(
+            vertices=np.array(
+                [[0.0, 0.0, 0.0], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0], [0.25, 0.25, 1.0]]
+            ),
+            faces=np.array(
+                [[0, 2, 1], [0, 1, 3], [1, 2, 3], [2, 0, 3]], dtype=np.int64
+            ),
+        )
+    )
+    validate_body(body)
+    x = 3.0531133177191805e-16
+    garment = Mesh(
+        vertices=np.array(
+            [[x, 1.0, -0.0625], [x, 0.9999999999999991, 0.109375], [x, 1.05, 0.109375]]
+        ),
+        faces=np.array([[0, 1, 2]], dtype=np.int64),
+    )
+    result = inspect(body, garment, InspectConfig(face_sample_scheme="none"))
+    assert result.body_garment_intersections
+    assert not result.passed

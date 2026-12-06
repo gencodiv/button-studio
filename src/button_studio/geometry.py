@@ -277,6 +277,64 @@ def _exact_plane_distances(a, b, c, points) -> List[Fraction]:
     return distances
 
 
+def _exact_normal(a, b, c) -> List[Fraction]:
+    av = [Fraction(float(value)) for value in a]
+    bv = [Fraction(float(value)) for value in b]
+    cv = [Fraction(float(value)) for value in c]
+    ab = [bv[index] - av[index] for index in range(3)]
+    ac = [cv[index] - av[index] for index in range(3)]
+    return [
+        ab[1] * ac[2] - ab[2] * ac[1],
+        ab[2] * ac[0] - ab[0] * ac[2],
+        ab[0] * ac[1] - ab[1] * ac[0],
+    ]
+
+
+def _exact_tri_tri_intersect(a, b, c, d, e, f) -> bool:
+    first = (a, b, c)
+    second = (d, e, f)
+    du = _exact_plane_distances(a, b, c, second)
+    dv = _exact_plane_distances(d, e, f, first)
+    if _same_side(du) or _same_side(dv):
+        return False
+    if all(value == 0 for value in du) or all(value == 0 for value in dv):
+        return _tri_tri_coplanar(a, b, c, d, e, f)
+
+    n1 = _exact_normal(a, b, c)
+    n2 = _exact_normal(d, e, f)
+    direction = [
+        n1[1] * n2[2] - n1[2] * n2[1],
+        n1[2] * n2[0] - n1[0] * n2[2],
+        n1[0] * n2[1] - n1[1] * n2[0],
+    ]
+    axis = max(range(3), key=lambda index: abs(direction[index]))
+
+    def interval(vertices, distances):
+        values = []
+        for first_index, second_index in ((0, 1), (1, 2), (2, 0)):
+            w0 = distances[first_index]
+            w1 = distances[second_index]
+            p0 = Fraction(float(vertices[first_index][axis]))
+            p1 = Fraction(float(vertices[second_index][axis]))
+            if w0 == 0:
+                values.append(p0)
+            if (w0 < 0 and w1 > 0) or (w0 > 0 and w1 < 0):
+                values.append(p0 + (p1 - p0) * (-w0) / (w1 - w0))
+            if w1 == 0:
+                values.append(p1)
+        if not values:
+            return None
+        return min(values), max(values)
+
+    first_interval = interval(first, dv)
+    second_interval = interval(second, du)
+    if first_interval is None or second_interval is None:
+        return False
+    return max(first_interval[0], second_interval[0]) <= min(
+        first_interval[1], second_interval[1]
+    )
+
+
 def tri_tri_intersect(
     a: Vector3, b: Vector3, c: Vector3, d: Vector3, e: Vector3, f: Vector3
 ) -> bool:
@@ -284,8 +342,8 @@ def tri_tri_intersect(
 
     Returns ``True`` if the two closed triangles share any point, including
     coplanar overlap and touching at an edge or vertex. Computed in float64;
-    an exact rational plane-side fallback resolves numerically unreliable
-    same-side rejections instead of applying an intersection epsilon.
+    exact rational plane and interval predicates resolve numerically
+    unreliable cases instead of applying an intersection epsilon.
     """
     first = (a, b, c)
     second = (d, e, f)
@@ -293,18 +351,13 @@ def tri_tri_intersect(
     n2 = np.cross(e - d, f - d)
     du = _plane_distances(n1, a, second)
     dv = _plane_distances(n2, d, first)
+    unreliable = _plane_side_unreliable(n1, a, second, du) or _plane_side_unreliable(
+        n2, d, first, dv
+    )
+    if unreliable:
+        return _exact_tri_tri_intersect(a, b, c, d, e, f)
     if _same_side(du) or _same_side(dv):
-        unreliable = _plane_side_unreliable(n1, a, second, du) or _plane_side_unreliable(
-            n2, d, first, dv
-        )
-        if not unreliable:
-            return False
-        exact_du = _exact_plane_distances(a, b, c, second)
-        exact_dv = _exact_plane_distances(d, e, f, first)
-        if _same_side(exact_du) or _same_side(exact_dv):
-            return False
-        du = [float(value) for value in exact_du]
-        dv = [float(value) for value in exact_dv]
+        return False
     du0, du1, du2 = du
     dv0, dv1, dv2 = dv
     du0du1 = du0 * du1
@@ -363,6 +416,13 @@ def tri_tri_intersect(
     if iv2 is None:
         return _tri_tri_coplanar(a, b, c, d, e, f)
 
+    gap = max(iv1[0], iv2[0]) - min(iv1[1], iv2[1])
+    scale = max(
+        [abs(value) for value in (vp0, vp1, vp2, up0, up1, up2)]
+        + [abs(value) for value in (*iv1, *iv2)]
+    )
+    if abs(gap) <= 256.0 * float(np.finfo(np.float64).eps) * scale:
+        return _exact_tri_tri_intersect(a, b, c, d, e, f)
     return _interval_overlap(iv1[0], iv1[1], iv2[0], iv2[1])
 
 

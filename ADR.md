@@ -225,8 +225,8 @@ AABB grown by a fixed margin.
 The acceptance is a frozen, versioned gate set (`button-studio-gates/v1`):
 
 1. `body_garment_intersecting_triangles == 0` — exact triangle-triangle
-   intersection (Möller 1997, float64 with exact rational plane-side fallback
-   for numerically unreliable same-side rejections), candidate search by an
+   intersection (Möller 1997, float64 with exact rational plane/interval
+   fallback for numerically unreliable predicates), candidate search by an
    independent bounding-volume hierarchy.
 2. `garment_self_intersecting_triangles == 0` — pairs sharing a vertex or
    edge are tested for intersection beyond the shared simplex (coplanar
@@ -455,8 +455,10 @@ connected, outward-oriented, non-self-intersecting manifold validation.
 Garments may be open but may not have edges shared by more than two faces.
 Unknown units/axes and unsupported extensions fail before measurement. Output
 paths that alias an input or each other (including symlinks and hard links) are
-rejected before writing. GLB export rejects positions outside finite float32
-range, its JSON serializer rejects non-finite numbers, and zero/cancelled
+rejected before writing (with symlinks resolved before `..` normalization).
+GLB export rejects positions outside finite float32 range and triangles that
+become degenerate after float32 quantization; its JSON serializer rejects
+non-finite numbers, and zero/cancelled
 vertex normals are refused rather than written as invalid glTF unit vectors.
 Region bounds accept JSON numbers only, never booleans or numeric strings.
 MM/CM conversion uses decimal-equivalent division so inclusive region bounds

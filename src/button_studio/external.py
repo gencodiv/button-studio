@@ -88,9 +88,7 @@ def _digest_payload(report: Dict[str, object]) -> str:
 
 
 def _paths_alias(first: str, second: str) -> bool:
-    if os.path.realpath(os.path.abspath(first)) == os.path.realpath(
-        os.path.abspath(second)
-    ):
+    if os.path.realpath(first) == os.path.realpath(second):
         return True
     try:
         return os.path.samefile(first, second)

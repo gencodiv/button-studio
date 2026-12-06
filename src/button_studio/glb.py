@@ -60,6 +60,15 @@ class _Primitive:
             raise ValidationError("GLB positions must be finite float32 values")
         self.positions = np.ascontiguousarray(raw_positions, dtype=np.float32)
         self.indices = np.ascontiguousarray(indices, dtype=np.uint32)
+        quantized_triangles = self.positions.astype(np.float64)[self.indices]
+        area_normals = np.cross(
+            quantized_triangles[:, 1] - quantized_triangles[:, 0],
+            quantized_triangles[:, 2] - quantized_triangles[:, 0],
+        )
+        if np.any(np.linalg.norm(area_normals, axis=1) == 0.0):
+            raise ValidationError(
+                f"{name}: float32 quantization makes a GLB triangle degenerate"
+            )
         self.colors = np.ascontiguousarray(colors, dtype=np.float32)
         self.normals = None  # set later
 
