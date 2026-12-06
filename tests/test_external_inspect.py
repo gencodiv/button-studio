@@ -844,3 +844,19 @@ def test_origin_edge_contact_uses_exact_interval_predicate():
     result = inspect(body, garment, InspectConfig(face_sample_scheme="none"))
     assert set(result.body_garment_intersections) == {(0, 0), (3, 0)}
     assert not result.passed
+
+
+def test_coplanar_projection_axis_uses_exact_normal():
+    h = 2.0**-60
+    x = np.array([0.5 - 2.0**-51, -1.0, 1.0])
+    first = np.column_stack((x, 3 * x, [0.0, 0.0, h]))
+    second = np.column_stack((x, 3 * x, [-2 * h, -2 * h, h / 2]))
+    separator = h * (20 * x - 11) / 16
+    assert np.all(first[:, 2] > separator) and np.all(second[:, 2] < separator)
+    garment = Mesh(
+        vertices=np.vstack((first, second)),
+        faces=np.array([[0, 1, 2], [3, 4, 5]], dtype=np.int64),
+    )
+    result = inspect(make_box((1.1, 3.1, 0.125), (0.0, 0.0, -0.25)), garment)
+    assert result.garment_self_intersections == []
+    assert result.passed

@@ -161,8 +161,8 @@ def _tri_tri_coplanar(
             return (float(p[0]), float(p[2]))
         return (float(p[0]), float(p[1]))
 
-    n = np.cross(b - a, c - a)
-    axis = int(np.argmax(np.abs(n)))
+    normal = _exact_normal(a, b, c)
+    axis = max(range(3), key=lambda index: abs(normal[index]))
 
     A = (project(a, axis), project(b, axis), project(c, axis))
     B = (project(d, axis), project(e, axis), project(f, axis))
@@ -442,8 +442,8 @@ def _coplanar_overlap_area(
     polygon. The shared simplex (vertex or edge) has zero area, so any
     positive overlap is intersection beyond it.
     """
-    n = np.cross(b - a, c - a)
-    axis = int(np.argmax(np.abs(n)))
+    normal = _exact_normal(a, b, c)
+    axis = max(range(3), key=lambda index: abs(normal[index]))
     ax = [i for i in range(3) if i != axis]
 
     def proj(p: Vector3) -> Tuple[float, float]:
