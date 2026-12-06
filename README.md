@@ -142,7 +142,8 @@ button-studio dress-and-inspect --ease-mm -5   --out out-penetrate
 `inspect-meshes` accepts an external watertight body and an open or closed
 garment. Units and up-axis are mandatory; geometry is normalized once to
 metres, Y-up, +Z-front. The Z-up conversion `(x,y,z) -> (x,z,-y)` has
-determinant `+1` and never reverses face winding.
+determinant `+1` and never reverses face winding; Z-up input facing `-Y`
+therefore faces `+Z` after normalization.
 
 This repository includes an analytical MM/Z-up example: a 2 m closed box and a
 concentric 2.02 m garment box. Each garment corner is 10 mm beyond the body on
@@ -170,7 +171,9 @@ surface intersections: 0 triangle pair(s), 0 garment triangle(s)
 The report keeps two independent signals:
 
 * `vertex_clearance`: vertex-only signed-distance statistics (`min_mm`,
-  `median_mm`, `p05_mm`, `p95_mm`) and penetrating vertex indices/counts.
+  `median_mm`, `p05_mm`, `p95_mm`, `max_mm`) and penetrating vertex
+  indices/counts. `measurement_conventions` records the gate version and
+  contact tolerance.
 * `surface_intersections`: exact whole-triangle body/garment intersections.
   This catches a triangle whose interior pierces the body even when all three
   vertices have positive clearance.
@@ -323,16 +326,21 @@ geometry *back* rather than hashing pixels.
 * Clearance is a *measurement over samples*; only the intersection gates are
   exact guarantees (see above). External `vertex_clearance` uses garment
   vertices only and does not estimate the deepest point of a surface piercing.
-* External OBJ polygons are fan-triangulated. Clean GLB input is limited to
-  one mesh on an untransformed scene-root node with no parent, indexed triangle
-  primitives, finite float32 positions, and integer indices in one BIN buffer;
-  sparse accessors, required/primitive extensions, external buffers, and
-  node/ancestor transforms are rejected rather than approximated. Output paths
-  may not alias an input or each other.
+* External OBJ polygons must be convex because they are fan-triangulated.
+  Clean GLB input is limited to one mesh on an untransformed scene-root node
+  with no parent, indexed triangle primitives, finite float32 positions, and
+  integer indices in one BIN buffer; sparse accessors, required/node/primitive
+  extensions, external buffers, skins, morphs, and node/ancestor transforms
+  are rejected rather than approximated. Every vertex must be referenced by a
+  face, and output paths may not alias an input or each other.
 * External bodies must already be closed, connected, outward-oriented,
   non-self-intersecting 2-manifolds. The loader does not repair topology or
   invert winding. Region selectors apply to garment vertices, not body
-  landmarks or anthropometric segmentations.
+  landmarks or anthropometric segmentations. Bodies with split vertices at
+  UV/normal seams must be welded by the producer before inspection; the loader
+  does not weld them. Float32 GLB rounding can exceed the 1 nm contact
+  tolerance, so near-contact classification should be checked against the
+  original higher-precision geometry.
 
 ## Design rationale
 

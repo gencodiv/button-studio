@@ -439,9 +439,12 @@ mesh referenced by one untransformed scene-root node with no parent, indexed
 triangle primitives, float32 positions, and integer indices in one binary
 buffer. Primitives may share a `POSITION` accessor without duplicating its
 vertices, but every primitive's indices are bounded by that accessor. Sparse
-accessors, required extensions, primitive extensions, external buffers, and
-node/ancestor transforms are rejected. These restrictions avoid silently
-applying an incomplete scene transform or extension implementation.
+accessors, required/node/primitive extensions, external buffers, skins, morph
+targets/weights, and node/ancestor transforms are rejected. Every input vertex
+must be referenced by a face: stray vertices are rejected rather than dropped,
+so region indices cannot shift and unused coordinates cannot widen the body
+box or enter percentiles. These restrictions avoid silently applying an
+incomplete scene transform, deformation, or extension implementation.
 
 Both formats reject malformed indices, empty meshes, non-finite vertices, and
 degenerate faces. Bodies additionally pass the complete ADR-001 closed,

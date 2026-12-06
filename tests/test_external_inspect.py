@@ -395,3 +395,94 @@ def test_shallow_angle_coplanar_crossing_is_not_discarded():
     assert result.body_garment_intersections == []
     assert result.garment_self_intersections == [(0, 1)]
     assert not result.passed
+
+
+def test_literal_z_up_rotation_and_asymmetric_obj_loading(tmp_path):
+    normalized, _ = normalize_coordinates(np.array([[1.0, 2.0, 3.0]]), "m", "z")
+    np.testing.assert_array_equal(normalized, [[1.0, 3.0, -2.0]])
+    garment = Mesh(
+        vertices=np.array(
+            [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0], [7.0, 8.0, 10.0]]
+        ),
+        faces=np.array([[0, 1, 2]], dtype=np.int64),
+    )
+    path = tmp_path / "asymmetric.obj"
+    _write_obj(path, garment)
+    path.write_bytes(b"\xef\xbb\xbf" + path.read_bytes())
+    loaded, _ = load_external_mesh(str(path), "m", "z", "garment")
+    np.testing.assert_array_equal(loaded.vertices[0], [1.0, 3.0, -2.0])
+
+
+def test_unreferenced_body_and_garment_vertices_are_rejected(tmp_path):
+    body = make_box((1.0, 1.0, 1.0))
+    stray_body = Mesh(
+        vertices=np.vstack([body.vertices, [20.0, 20.0, 20.0]]), faces=body.faces
+    )
+    path = tmp_path / "stray-body.obj"
+    _write_obj(path, stray_body)
+    with pytest.raises(ValidationError, match="unreferenced vertex"):
+        load_external_mesh(str(path), "m", "y", "body")
+
+    stray_garment = Mesh(
+        vertices=np.array(
+            [[2.0, 0.0, 0.0], [3.0, 0.0, 0.0], [2.0, 1.0, 0.0], [0.0, 0.0, 0.0]]
+        ),
+        faces=np.array([[0, 1, 2]], dtype=np.int64),
+    )
+    path = tmp_path / "stray-garment.obj"
+    _write_obj(path, stray_garment)
+    with pytest.raises(ValidationError, match="unreferenced vertex"):
+        load_external_mesh(str(path), "m", "y", "garment")
+
+
+@pytest.mark.parametrize(
+    "deformation", ["skin", "node_weights", "node_extensions", "mesh_weights", "targets"]
+)
+def test_glb_deformation_and_node_extensions_are_rejected(tmp_path, deformation):
+    document, binary = _clean_glb_parts(make_box((1.0, 1.0, 1.0)))
+    if deformation == "skin":
+        document["nodes"][0]["skin"] = 0
+    elif deformation == "node_weights":
+        document["nodes"][0]["weights"] = [1.0]
+    elif deformation == "node_extensions":
+        document["nodes"][0]["extensions"] = {"unsupported": {}}
+    elif deformation == "mesh_weights":
+        document["meshes"][0]["weights"] = [1.0]
+    else:
+        document["meshes"][0]["primitives"][0]["targets"] = [{"POSITION": 1}]
+    path = tmp_path / f"{deformation}.glb"
+    _write_glb_document(path, document, binary)
+    with pytest.raises(ValidationError, match="not supported"):
+        load_external_mesh(str(path), "m", "y", "body")
+
+
+def test_region_y_band_and_bounds_select_expected_vertices(tmp_path):
+    garment = Mesh(
+        vertices=np.array(
+            [
+                [1.025, 0.0, 0.0],
+                [1.030, 1.0, 0.0],
+                [1.035, 0.0, 1.0],
+                [1.040, 1.0, 1.0],
+            ]
+        ),
+        faces=np.array([[0, 1, 2], [1, 3, 2]], dtype=np.int64),
+    )
+    path = tmp_path / "regions.json"
+    path.write_text(
+        json.dumps(
+            {
+                "regions": [
+                    {"name": "lower", "y_band_m": [0.0, 0.0]},
+                    {
+                        "name": "upper",
+                        "bounds_m": [[1.0, 1.0, 0.0], [2.0, 1.0, 1.0]],
+                    },
+                ]
+            }
+        )
+    )
+    lower, upper = load_region_definitions(str(path), garment)
+    np.testing.assert_array_equal(lower.vertex_indices, [0, 2])
+    np.testing.assert_array_equal(upper.vertex_indices, [1, 3])
+    assert upper.selector["bounds_m"] == [[1.0, 1.0, 0.0], [2.0, 1.0, 1.0]]

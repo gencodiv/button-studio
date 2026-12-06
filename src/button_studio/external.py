@@ -161,6 +161,11 @@ def inspect_external_meshes(
             "n_vertices": garment.n_vertices,
             "n_faces": garment.n_faces,
         },
+        "measurement_conventions": {
+            "gate_version": result.gates.version,
+            "contact_tolerance_mm": m_to_mm(result.config.contact_tol_m),
+            "vertex_sampling": "garment vertices only",
+        },
         "vertex_clearance": {
             "sample_count": garment.n_vertices,
             "penetration_vertex_count": int(np.sum(vertex_distances_mm < 0.0)),

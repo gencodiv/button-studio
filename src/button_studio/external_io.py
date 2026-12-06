@@ -101,13 +101,20 @@ def load_external_mesh(
         validate_body(mesh)
     else:
         validate_garment(mesh)
+    referenced = np.unique(mesh.faces)
+    if referenced.size != mesh.n_vertices:
+        count = mesh.n_vertices - referenced.size
+        raise ValidationError(
+            f"{mesh.name}: {count} unreferenced vertex/vertices; external meshes "
+            "must contain only vertices used by faces"
+        )
     return mesh, normalization
 
 
 def _read_obj(path: str) -> Tuple[np.ndarray, np.ndarray]:
     vertices: List[List[float]] = []
     faces: List[List[int]] = []
-    with open(path, "r", encoding="utf-8") as handle:
+    with open(path, "r", encoding="utf-8-sig") as handle:
         for line_number, line in enumerate(handle, start=1):
             stripped = line.strip()
             if not stripped or stripped.startswith("#"):
@@ -223,6 +230,10 @@ def _read_clean_glb(path: str) -> Tuple[np.ndarray, np.ndarray]:
     mesh_node = nodes[mesh_node_index]
     if any(key in mesh_node for key in ("matrix", "translation", "rotation", "scale")):
         raise ValidationError(f"{path}: clean GLB node transforms are not supported")
+    if any(key in mesh_node for key in ("skin", "weights", "extensions")):
+        raise ValidationError(f"{path}: clean GLB deformation and node extensions are not supported")
+    if meshes[0].get("weights") or meshes[0].get("extensions"):
+        raise ValidationError(f"{path}: clean GLB deformation and mesh extensions are not supported")
     if any(mesh_node_index in node.get("children", []) for node in nodes):
         raise ValidationError(f"{path}: clean GLB mesh node must be a scene root")
     scene_index = gltf.get("scene", 0)
@@ -254,6 +265,8 @@ def _read_clean_glb(path: str) -> Tuple[np.ndarray, np.ndarray]:
             )
         if primitive.get("extensions"):
             raise ValidationError(f"{path}: GLB primitive extensions are not supported")
+        if primitive.get("targets"):
+            raise ValidationError(f"{path}: GLB morph targets are not supported")
         attributes = primitive.get("attributes")
         if not isinstance(attributes, dict) or "POSITION" not in attributes:
             raise ValidationError(f"{path}: GLB primitive has no POSITION accessor")
@@ -364,7 +377,7 @@ def _read_glb_accessor(
 
 def load_region_definitions(path: str, garment: Mesh) -> List[RegionDefinition]:
     """Load deterministic vertex selectors expressed in canonical metres."""
-    with open(path, "r", encoding="utf-8") as handle:
+    with open(path, "r", encoding="utf-8-sig") as handle:
         data = json.load(handle)
     entries = data.get("regions") if isinstance(data, dict) else None
     if not isinstance(entries, list) or not entries:
