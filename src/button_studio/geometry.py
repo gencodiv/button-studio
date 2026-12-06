@@ -796,7 +796,8 @@ def adjacent_tri_tri_improper(
     sin_angle = float(np.linalg.norm(np.cross(n1, n2))) / (l1 * l2)
     if sin_angle <= 1e-12:
         area = _coplanar_overlap_area(a, b, c, d, e, f)
-        return area > 1e-12 * 0.5 * max(l1, l2)
+        if area > 1e-12 * 0.5 * max(l1, l2):
+            return True
     # The common line cuts each triangle in a segment starting at the
     # shared vertex. Any overlap ends on at least one opposite edge.
     first = (a, b, c)
