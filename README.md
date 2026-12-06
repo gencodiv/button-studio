@@ -324,9 +324,11 @@ geometry *back* rather than hashing pixels.
   exact guarantees (see above). External `vertex_clearance` uses garment
   vertices only and does not estimate the deepest point of a surface piercing.
 * External OBJ polygons are fan-triangulated. Clean GLB input is limited to
-  one untransformed mesh with indexed triangle primitives, float32 positions,
-  and integer indices; sparse accessors, required/primitive extensions,
-  external buffers, and node transforms are rejected rather than approximated.
+  one mesh on an untransformed scene-root node with no parent, indexed triangle
+  primitives, finite float32 positions, and integer indices in one BIN buffer;
+  sparse accessors, required/primitive extensions, external buffers, and
+  node/ancestor transforms are rejected rather than approximated. Output paths
+  may not alias an input or each other.
 * External bodies must already be closed, connected, outward-oriented,
   non-self-intersecting 2-manifolds. The loader does not repair topology or
   invert winding. Region selectors apply to garment vertices, not body

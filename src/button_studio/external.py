@@ -13,7 +13,7 @@ import numpy as np
 from .external_io import RegionDefinition, load_external_mesh, load_region_definitions
 from .glb import clearance_to_color, write_glb
 from .inspect import InspectConfig, InspectionResult, inspect
-from .mesh import Mesh
+from .mesh import Mesh, ValidationError
 from .report import write_report
 from .units import m_to_mm
 
@@ -87,6 +87,29 @@ def _digest_payload(report: Dict[str, object]) -> str:
     return hashlib.sha256(encoded).hexdigest()
 
 
+def _paths_alias(first: str, second: str) -> bool:
+    if os.path.realpath(os.path.abspath(first)) == os.path.realpath(
+        os.path.abspath(second)
+    ):
+        return True
+    try:
+        return os.path.samefile(first, second)
+    except (FileNotFoundError, OSError):
+        return False
+
+
+def _validate_output_paths(
+    body_path: str, garment_path: str, out_report: str, out_glb: Optional[str]
+) -> None:
+    outputs = [out_report] + ([out_glb] if out_glb else [])
+    for index, output in enumerate(outputs):
+        for other in [body_path, garment_path] + outputs[:index]:
+            if _paths_alias(output, other):
+                raise ValidationError(
+                    f"output path {output!r} aliases input or another output {other!r}"
+                )
+
+
 def inspect_external_meshes(
     body_path: str,
     garment_path: str,
@@ -97,6 +120,7 @@ def inspect_external_meshes(
     out_glb: Optional[str] = None,
 ) -> ExternalInspectionOutput:
     """Inspect external files and write their report and optional GLB."""
+    _validate_output_paths(body_path, garment_path, out_report, out_glb)
     body, body_normalization = load_external_mesh(body_path, unit, up_axis, "body")
     garment, garment_normalization = load_external_mesh(
         garment_path, unit, up_axis, "garment"

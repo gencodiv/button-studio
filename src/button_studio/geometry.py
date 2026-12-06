@@ -178,20 +178,29 @@ def _tri_tri_coplanar(
         return (s0 >= 0 and s1 >= 0 and s2 >= 0) or (s0 <= 0 and s1 <= 0 and s2 <= 0)
 
     def seg_intersect(p0, p1, q0, q1) -> bool:
-        d1x = p1[0] - p0[0]
-        d1y = p1[1] - p0[1]
-        d2x = q1[0] - q0[0]
-        d2y = q1[1] - q0[1]
-        denom = d1x * d2y - d1y * d2x
-        # Relative parallelism guard: scale-invariant (an absolute guard
-        # would disable the test on small meshes).
-        if abs(denom) <= 1e-12 * float(np.hypot(d1x, d1y)) * float(np.hypot(d2x, d2y)):
-            return False
-        ex = q0[0] - p0[0]
-        ey = q0[1] - p0[1]
-        t = (ex * d2y - ey * d2x) / denom
-        s = (ex * d1y - ey * d1x) / denom
-        return 0.0 <= t <= 1.0 and 0.0 <= s <= 1.0
+        def orientation(a, b, c) -> float:
+            return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+
+        def on_segment(a, b, p) -> bool:
+            return (
+                min(a[0], b[0]) <= p[0] <= max(a[0], b[0])
+                and min(a[1], b[1]) <= p[1] <= max(a[1], b[1])
+            )
+
+        o1 = orientation(p0, p1, q0)
+        o2 = orientation(p0, p1, q1)
+        o3 = orientation(q0, q1, p0)
+        o4 = orientation(q0, q1, p1)
+        if ((o1 > 0.0 and o2 < 0.0) or (o1 < 0.0 and o2 > 0.0)) and (
+            (o3 > 0.0 and o4 < 0.0) or (o3 < 0.0 and o4 > 0.0)
+        ):
+            return True
+        return (
+            (o1 == 0.0 and on_segment(p0, p1, q0))
+            or (o2 == 0.0 and on_segment(p0, p1, q1))
+            or (o3 == 0.0 and on_segment(q0, q1, p0))
+            or (o4 == 0.0 and on_segment(q0, q1, p1))
+        )
 
     for i in range(3):
         for j in range(3):

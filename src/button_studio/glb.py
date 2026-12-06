@@ -21,7 +21,7 @@ from typing import Dict, List, Optional
 
 import numpy as np
 
-from .mesh import Mesh, vertex_normals
+from .mesh import Mesh, ValidationError, vertex_normals
 from .units import m_to_mm
 
 GLTF_MAGIC = 0x46546C67
@@ -53,7 +53,12 @@ def _pad4(n: int) -> int:
 class _Primitive:
     def __init__(self, name: str, positions: np.ndarray, indices: np.ndarray, colors: np.ndarray):
         self.name = name
-        self.positions = np.ascontiguousarray(positions, dtype=np.float32)
+        raw_positions = np.asarray(positions, dtype=np.float64)
+        if not np.all(np.isfinite(raw_positions)) or np.any(
+            np.abs(raw_positions) > np.finfo(np.float32).max
+        ):
+            raise ValidationError("GLB positions must be finite float32 values")
+        self.positions = np.ascontiguousarray(raw_positions, dtype=np.float32)
         self.indices = np.ascontiguousarray(indices, dtype=np.uint32)
         self.colors = np.ascontiguousarray(colors, dtype=np.float32)
         self.normals = None  # set later
@@ -172,7 +177,9 @@ def _build_glb(
     bin_data = b"".join(bin_parts)
     json_chunks["buffers"] = [{"byteLength": len(bin_data)}]
 
-    json_bytes = json.dumps(json_chunks, separators=(",", ":")).encode("utf-8")
+    json_bytes = json.dumps(
+        json_chunks, separators=(",", ":"), allow_nan=False
+    ).encode("utf-8")
     json_bytes += b" " * (_pad4(len(json_bytes)) - len(json_bytes))
 
     total = 12 + 8 + len(json_bytes) + 8 + len(bin_data)

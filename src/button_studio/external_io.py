@@ -189,47 +189,107 @@ def _read_clean_glb(path: str) -> Tuple[np.ndarray, np.ndarray]:
         gltf = json.loads(json_data.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise ValidationError(f"{path}: invalid GLB JSON") from exc
+    if not isinstance(gltf, dict):
+        raise ValidationError(f"{path}: GLB JSON root must be an object")
     if gltf.get("extensionsRequired"):
         raise ValidationError(f"{path}: required GLB extensions are not supported")
+    buffers = gltf.get("buffers")
+    if not isinstance(buffers, list) or len(buffers) != 1:
+        raise ValidationError(f"{path}: clean GLB requires exactly one BIN buffer")
+    buffer = buffers[0]
+    if not isinstance(buffer, dict) or "uri" in buffer:
+        raise ValidationError(f"{path}: external GLB buffers are not supported")
+    if type(buffer.get("byteLength")) is not int or not (
+        0 <= buffer["byteLength"] <= len(bin_data)
+    ):
+        raise ValidationError(f"{path}: invalid GLB BIN buffer length")
+
     meshes = gltf.get("meshes")
-    if not isinstance(meshes, list) or len(meshes) != 1:
+    if not isinstance(meshes, list) or len(meshes) != 1 or not isinstance(meshes[0], dict):
         raise ValidationError(f"{path}: clean GLB must contain exactly one mesh")
-    nodes = [
-        node for node in gltf.get("nodes", []) if node.get("mesh") == 0
-    ]
-    if len(nodes) != 1:
+    nodes = gltf.get("nodes")
+    if not isinstance(nodes, list) or any(not isinstance(node, dict) for node in nodes):
+        raise ValidationError(f"{path}: invalid GLB node list")
+    if any(
+        not isinstance(node.get("children", []), list)
+        or ("mesh" in node and type(node["mesh"]) is not int)
+        for node in nodes
+    ):
+        raise ValidationError(f"{path}: invalid GLB node references")
+    mesh_nodes = [index for index, node in enumerate(nodes) if node.get("mesh") == 0]
+    if len(mesh_nodes) != 1:
         raise ValidationError(f"{path}: clean GLB mesh must be referenced by one node")
-    if any(key in nodes[0] for key in ("matrix", "translation", "rotation", "scale")):
+    mesh_node_index = mesh_nodes[0]
+    mesh_node = nodes[mesh_node_index]
+    if any(key in mesh_node for key in ("matrix", "translation", "rotation", "scale")):
         raise ValidationError(f"{path}: clean GLB node transforms are not supported")
+    if any(mesh_node_index in node.get("children", []) for node in nodes):
+        raise ValidationError(f"{path}: clean GLB mesh node must be a scene root")
+    scene_index = gltf.get("scene", 0)
+    scenes = gltf.get("scenes")
+    scene_roots = (
+        scenes[scene_index].get("nodes", [])
+        if isinstance(scenes, list)
+        and type(scene_index) is int
+        and 0 <= scene_index < len(scenes)
+        and isinstance(scenes[scene_index], dict)
+        else None
+    )
+    if not isinstance(scene_roots, list) or mesh_node_index not in scene_roots:
+        raise ValidationError(f"{path}: clean GLB mesh node must be a scene root")
 
     all_positions: List[np.ndarray] = []
     all_faces: List[np.ndarray] = []
+    position_blocks: Dict[int, Tuple[np.ndarray, int]] = {}
     vertex_offset = 0
-    primitives = meshes[0].get("primitives", [])
-    if not primitives:
+    primitives = meshes[0].get("primitives")
+    if not isinstance(primitives, list) or not primitives:
         raise ValidationError(f"{path}: clean GLB mesh has no primitives")
     for primitive in primitives:
+        if not isinstance(primitive, dict):
+            raise ValidationError(f"{path}: invalid GLB primitive")
         if primitive.get("mode", 4) != 4 or "indices" not in primitive:
             raise ValidationError(
                 f"{path}: clean GLB requires indexed triangle primitives"
             )
         if primitive.get("extensions"):
             raise ValidationError(f"{path}: GLB primitive extensions are not supported")
-        attributes = primitive.get("attributes", {})
-        if "POSITION" not in attributes:
+        attributes = primitive.get("attributes")
+        if not isinstance(attributes, dict) or "POSITION" not in attributes:
             raise ValidationError(f"{path}: GLB primitive has no POSITION accessor")
-        positions = _read_glb_accessor(
-            gltf, bin_data, attributes["POSITION"], "VEC3", 5126
-        )
+        position_id = attributes["POSITION"]
+        _validate_accessor_reference(gltf, position_id)
+        if position_id in position_blocks:
+            positions, position_offset = position_blocks[position_id]
+        else:
+            positions = _read_glb_accessor(
+                gltf, bin_data, position_id, "VEC3", 5126
+            )
+            position_offset = vertex_offset
+            position_blocks[position_id] = (positions, position_offset)
+            all_positions.append(positions.astype(np.float64))
+            vertex_offset += positions.shape[0]
         indices = _read_glb_accessor(
             gltf, bin_data, primitive["indices"], "SCALAR", None
         ).reshape(-1)
         if indices.size % 3:
             raise ValidationError(f"{path}: GLB triangle index count is not divisible by 3")
-        all_positions.append(positions.astype(np.float64))
-        all_faces.append(indices.reshape(-1, 3).astype(np.int64) + vertex_offset)
-        vertex_offset += positions.shape[0]
+        if np.any(indices >= positions.shape[0]):
+            raise ValidationError(
+                f"{path}: GLB primitive index exceeds its POSITION accessor"
+            )
+        all_faces.append(indices.reshape(-1, 3).astype(np.int64) + position_offset)
     return np.concatenate(all_positions), np.concatenate(all_faces)
+
+
+def _validate_accessor_reference(gltf: Dict[str, object], accessor_index: int) -> None:
+    accessors = gltf.get("accessors")
+    if (
+        type(accessor_index) is not int
+        or not isinstance(accessors, list)
+        or not 0 <= accessor_index < len(accessors)
+    ):
+        raise ValidationError(f"invalid GLB accessor reference {accessor_index!r}")
 
 
 def _read_glb_accessor(
@@ -240,12 +300,15 @@ def _read_glb_accessor(
     expected_component: Optional[int],
 ) -> np.ndarray:
     try:
+        _validate_accessor_reference(gltf, accessor_index)
         accessor = gltf["accessors"][accessor_index]
+        if not isinstance(accessor, dict):
+            raise ValidationError("GLB accessor must be an object")
         if accessor.get("sparse"):
             raise ValidationError("sparse GLB accessors are not supported")
-        if accessor["type"] != expected_type:
+        if accessor.get("type") != expected_type:
             raise ValidationError(f"expected GLB accessor type {expected_type}")
-        component_type = accessor["componentType"]
+        component_type = accessor.get("componentType")
         if expected_component is not None and component_type != expected_component:
             raise ValidationError("GLB POSITION accessors must contain float32 values")
         dtypes = {5121: "<u1", 5123: "<u2", 5125: "<u4", 5126: "<f4"}
@@ -253,20 +316,37 @@ def _read_glb_accessor(
             expected_component is None and component_type == 5126
         ):
             raise ValidationError("unsupported GLB accessor component type")
-        view = gltf["bufferViews"][accessor["bufferView"]]
-        if view.get("buffer", 0) != 0:
+        views = gltf.get("bufferViews")
+        view_index = accessor.get("bufferView")
+        if (
+            type(view_index) is not int
+            or not isinstance(views, list)
+            or not 0 <= view_index < len(views)
+        ):
+            raise ValidationError("invalid GLB buffer view reference")
+        view = views[view_index]
+        if not isinstance(view, dict) or view.get("buffer", 0) != 0:
             raise ValidationError("clean GLB supports only buffer zero")
-        count = int(accessor["count"])
+        count = accessor.get("count")
+        if type(count) is not int or count <= 0:
+            raise ValidationError("invalid GLB accessor count")
         components = 3 if expected_type == "VEC3" else 1
         dtype = np.dtype(dtypes[component_type])
         tight_stride = components * dtype.itemsize
-        stride = int(view.get("byteStride", tight_stride))
-        if count <= 0 or stride < tight_stride:
+        stride = view.get("byteStride", tight_stride)
+        view_offset = view.get("byteOffset", 0)
+        view_length = view.get("byteLength")
+        accessor_offset = accessor.get("byteOffset", 0)
+        if any(type(value) is not int for value in (stride, view_offset, view_length, accessor_offset)):
+            raise ValidationError("invalid GLB accessor integer layout")
+        if stride < tight_stride or min(view_offset, view_length, accessor_offset) < 0:
             raise ValidationError("invalid GLB accessor layout")
-        start = int(view.get("byteOffset", 0)) + int(accessor.get("byteOffset", 0))
+        view_end = view_offset + view_length
+        if view_end > gltf["buffers"][0]["byteLength"]:
+            raise ValidationError("GLB buffer view exceeds the declared BIN buffer")
+        start = view_offset + accessor_offset
         length = (count - 1) * stride + tight_stride
-        view_end = int(view.get("byteOffset", 0)) + int(view["byteLength"])
-        if start < 0 or start + length > view_end or start + length > len(bin_data):
+        if start + length > view_end:
             raise ValidationError("GLB accessor exceeds its buffer view")
         array = np.ndarray(
             shape=(count, components),
@@ -325,7 +405,7 @@ def load_region_definitions(path: str, garment: Mesh) -> List[RegionDefinition]:
                     axis=1,
                 )
             indices = np.flatnonzero(mask).astype(np.int64)
-            selector = {selector_name: np.asarray(raw_selector).tolist()}
+            selector = {selector_name: bounds.tolist()}
         definitions.append(RegionDefinition(name, selector, indices))
     return definitions
 
@@ -344,16 +424,23 @@ def _region_vertex_indices(name: str, raw: object, vertex_count: int) -> np.ndar
 
 
 def _region_bounds(name: str, selector: str, raw: object) -> np.ndarray:
-    expected = 2 if selector == "y_band_m" else (2, 3)
-    try:
-        bounds = np.asarray(raw, dtype=np.float64)
-    except (TypeError, ValueError) as exc:
-        raise ValidationError(f"region {name!r}: invalid {selector}") from exc
     if selector == "y_band_m":
-        valid_shape = bounds.shape == (expected,)
+        valid_json = isinstance(raw, list) and len(raw) == 2 and all(
+            type(value) in (int, float) for value in raw
+        )
+        expected_shape = (2,)
     else:
-        valid_shape = bounds.shape == expected
-    if not valid_shape or not np.all(np.isfinite(bounds)):
+        valid_json = isinstance(raw, list) and len(raw) == 2 and all(
+            isinstance(corner, list)
+            and len(corner) == 3
+            and all(type(value) in (int, float) for value in corner)
+            for corner in raw
+        )
+        expected_shape = (2, 3)
+    if not valid_json:
+        raise ValidationError(f"region {name!r}: {selector} must contain JSON numbers")
+    bounds = np.asarray(raw, dtype=np.float64)
+    if bounds.shape != expected_shape or not np.all(np.isfinite(bounds)):
         raise ValidationError(f"region {name!r}: invalid {selector} shape or values")
     if selector == "y_band_m":
         if bounds[0] > bounds[1]:

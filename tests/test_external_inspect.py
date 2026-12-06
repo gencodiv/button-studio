@@ -1,4 +1,5 @@
 import json
+import os
 import struct
 
 import numpy as np
@@ -12,7 +13,7 @@ from button_studio.external_io import (
     load_region_definitions,
     normalize_coordinates,
 )
-from button_studio.glb import read_glb
+from button_studio.glb import read_glb, write_glb
 from button_studio.inspect import InspectConfig, inspect
 from button_studio.mesh import Mesh, ValidationError
 from button_studio.sdf import SignedDistanceField
@@ -26,30 +27,18 @@ def _write_obj(path, mesh):
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
-def _write_clean_glb(path, mesh):
+def _clean_glb_parts(mesh, split_primitives=False, parent_translation=None):
     positions = np.asarray(mesh.vertices, dtype="<f4").tobytes()
-    indices = np.asarray(mesh.faces, dtype="<u4").tobytes()
-    binary = positions + indices + b"\x00" * ((-len(indices)) % 4)
+    binary = bytearray(positions)
     document = {
         "asset": {"version": "2.0"},
         "scene": 0,
         "scenes": [{"nodes": [0]}],
         "nodes": [{"mesh": 0}],
-        "meshes": [
-            {
-                "primitives": [
-                    {"attributes": {"POSITION": 0}, "indices": 1, "mode": 4}
-                ]
-            }
-        ],
-        "buffers": [{"byteLength": len(binary)}],
+        "meshes": [{"primitives": []}],
+        "buffers": [{"byteLength": 0}],
         "bufferViews": [
-            {"buffer": 0, "byteOffset": 0, "byteLength": len(positions)},
-            {
-                "buffer": 0,
-                "byteOffset": len(positions),
-                "byteLength": len(indices),
-            },
+            {"buffer": 0, "byteOffset": 0, "byteLength": len(positions)}
         ],
         "accessors": [
             {
@@ -57,15 +46,47 @@ def _write_clean_glb(path, mesh):
                 "componentType": 5126,
                 "count": mesh.n_vertices,
                 "type": "VEC3",
-            },
-            {
-                "bufferView": 1,
-                "componentType": 5125,
-                "count": mesh.faces.size,
-                "type": "SCALAR",
-            },
+            }
         ],
     }
+    face_parts = (
+        [mesh.faces[: mesh.n_faces // 2], mesh.faces[mesh.n_faces // 2 :]]
+        if split_primitives
+        else [mesh.faces]
+    )
+    for faces in face_parts:
+        indices = np.asarray(faces, dtype="<u4").tobytes()
+        view_index = len(document["bufferViews"])
+        accessor_index = len(document["accessors"])
+        document["bufferViews"].append(
+            {"buffer": 0, "byteOffset": len(binary), "byteLength": len(indices)}
+        )
+        document["accessors"].append(
+            {
+                "bufferView": view_index,
+                "componentType": 5125,
+                "count": faces.size,
+                "type": "SCALAR",
+            }
+        )
+        document["meshes"][0]["primitives"].append(
+            {
+                "attributes": {"POSITION": 0},
+                "indices": accessor_index,
+                "mode": 4,
+            }
+        )
+        binary.extend(indices)
+    if parent_translation is not None:
+        document["nodes"].append(
+            {"children": [0], "translation": parent_translation}
+        )
+        document["scenes"][0]["nodes"] = [1]
+    document["buffers"][0]["byteLength"] = len(binary)
+    return document, binary
+
+
+def _write_glb_document(path, document, binary):
     encoded = json.dumps(document, separators=(",", ":")).encode("utf-8")
     encoded += b" " * ((-len(encoded)) % 4)
     total = 12 + 8 + len(encoded) + 8 + len(binary)
@@ -76,6 +97,11 @@ def _write_clean_glb(path, mesh):
         + struct.pack("<II", len(binary), 0x004E4942)
         + binary
     )
+
+
+def _write_clean_glb(path, mesh, split_primitives=False, parent_translation=None):
+    document, binary = _clean_glb_parts(mesh, split_primitives, parent_translation)
+    _write_glb_document(path, document, binary)
 
 
 def test_mm_z_up_and_m_y_up_have_identical_signed_distances():
@@ -243,3 +269,129 @@ def test_out_of_range_region_vertex_index_is_rejected(tmp_path):
     path.write_text(json.dumps({"regions": [{"name": "bad", "vertex_indices": [3]}]}))
     with pytest.raises(ValidationError, match=r"\[0, 2\]"):
         load_region_definitions(str(path), garment)
+
+
+def test_shared_glb_position_accessor_preserves_topology(tmp_path):
+    body = make_box((1.0, 1.0, 1.0))
+    path = tmp_path / "shared.glb"
+    _write_clean_glb(path, body, split_primitives=True)
+    loaded_body, _ = load_external_mesh(str(path), "m", "y", "body")
+    loaded_garment, _ = load_external_mesh(str(path), "m", "y", "garment")
+    assert loaded_body.n_vertices == 8
+    assert loaded_garment.n_vertices == 8
+    np.testing.assert_array_equal(loaded_body.faces, body.faces)
+    assert inspect(body, loaded_garment).garment_self_intersections == []
+
+
+def test_glb_primitive_indices_cannot_address_another_primitive(tmp_path):
+    body = make_box((1.0, 1.0, 1.0))
+    document, binary = _clean_glb_parts(body, split_primitives=True)
+    second_view = document["bufferViews"][2]
+    struct.pack_into("<III", binary, second_view["byteOffset"], 8, 9, 10)
+    path = tmp_path / "invalid-indices.glb"
+    _write_glb_document(path, document, binary)
+    with pytest.raises(ValidationError, match="exceeds its POSITION accessor"):
+        load_external_mesh(str(path), "m", "y", "garment")
+
+
+def test_glb_mesh_below_transformed_parent_is_rejected(tmp_path):
+    path = tmp_path / "translated.glb"
+    _write_clean_glb(
+        path, make_box((1.0, 1.0, 1.0)), parent_translation=[10.0, 0.0, 0.0]
+    )
+    with pytest.raises(ValidationError, match="scene root"):
+        load_external_mesh(str(path), "m", "y", "body")
+
+
+@pytest.mark.parametrize("malformation", ["negative_accessor", "view_overflow", "buffer_uri"])
+def test_malformed_glb_is_rejected(tmp_path, malformation):
+    document, binary = _clean_glb_parts(make_box((1.0, 1.0, 1.0)))
+    if malformation == "negative_accessor":
+        document["meshes"][0]["primitives"][0]["attributes"]["POSITION"] = -1
+        match = "accessor reference"
+    elif malformation == "view_overflow":
+        document["bufferViews"][0]["byteLength"] = document["buffers"][0]["byteLength"] + 1
+        match = "declared BIN buffer"
+    else:
+        document["buffers"][0]["uri"] = "external.bin"
+        match = "external GLB buffers"
+    path = tmp_path / f"{malformation}.glb"
+    _write_glb_document(path, document, binary)
+    with pytest.raises(ValidationError, match=match):
+        load_external_mesh(str(path), "m", "y", "body")
+
+
+def test_glb_json_root_must_be_an_object(tmp_path):
+    path = tmp_path / "array.glb"
+    _write_glb_document(path, [], b"")
+    with pytest.raises(ValidationError, match="JSON root"):
+        load_external_mesh(str(path), "m", "y", "body")
+
+
+def test_output_paths_cannot_alias_inputs_or_each_other(tmp_path):
+    body = make_box((1.0, 1.0, 1.0))
+    body_path = tmp_path / "body.obj"
+    garment_path = tmp_path / "garment.obj"
+    _write_obj(body_path, body)
+    _write_obj(garment_path, body)
+    original = body_path.read_bytes()
+    shared = tmp_path / "shared.out"
+    with pytest.raises(ValidationError, match="aliases"):
+        inspect_external_meshes(
+            str(body_path), str(garment_path), "m", "y", str(shared), out_glb=str(shared)
+        )
+    with pytest.raises(ValidationError, match="aliases"):
+        inspect_external_meshes(
+            str(body_path), str(garment_path), "m", "y", str(body_path)
+        )
+    hard_link = tmp_path / "hard-link.out"
+    os.link(body_path, hard_link)
+    with pytest.raises(ValidationError, match="aliases"):
+        inspect_external_meshes(
+            str(body_path), str(garment_path), "m", "y", str(hard_link)
+        )
+    assert body_path.read_bytes() == original
+
+
+def test_glb_export_rejects_float32_position_overflow(tmp_path):
+    body = make_box((1.0, 1.0, 1.0))
+    garment = Mesh(vertices=body.vertices + 1e40, faces=body.faces)
+    path = tmp_path / "overflow.glb"
+    with pytest.raises(ValidationError, match="float32"):
+        write_glb(garment, np.zeros((8, 3)), body, str(path))
+    assert not path.exists()
+
+
+def test_region_bounds_reject_booleans_and_numeric_strings(tmp_path):
+    garment = Mesh(
+        vertices=np.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]),
+        faces=np.array([[0, 1, 2]], dtype=np.int64),
+    )
+    path = tmp_path / "regions.json"
+    path.write_text(
+        json.dumps({"regions": [{"name": "bad", "y_band_m": [False, "1"]}]})
+    )
+    with pytest.raises(ValidationError, match="JSON numbers"):
+        load_region_definitions(str(path), garment)
+
+
+def test_shallow_angle_coplanar_crossing_is_not_discarded():
+    body = make_box((1.0, 1.0, 1.0))
+    garment = Mesh(
+        vertices=np.array(
+            [
+                [-1.0, 0.0, 1.1],
+                [1.0, 0.0, 1.1],
+                [0.0, 1.0, 1.1],
+                [-1.0, -1e-14, 1.1],
+                [1.0, 1e-14, 1.1],
+                [0.0, -1.0, 1.1],
+            ]
+        ),
+        faces=np.array([[0, 1, 2], [3, 4, 5]], dtype=np.int64),
+    )
+    result = inspect(body, garment, InspectConfig(face_sample_scheme="none"))
+    np.testing.assert_allclose(result.clearance_mm, [100.0] * 6, atol=1e-12)
+    assert result.body_garment_intersections == []
+    assert result.garment_self_intersections == [(0, 1)]
+    assert not result.passed

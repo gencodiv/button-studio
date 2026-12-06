@@ -1,5 +1,6 @@
 import json
 import os
+import struct
 import subprocess
 import sys
 
@@ -102,6 +103,29 @@ def test_cli_inspect_meshes_rejects_unknown_unit():
     )
     assert proc.returncode == 2
     assert "invalid choice" in proc.stderr
+
+
+def test_cli_inspect_meshes_rejects_malformed_glb(tmp_path):
+    encoded = b"[]  "
+    data = (
+        struct.pack("<III", 0x46546C67, 2, 32)
+        + struct.pack("<II", len(encoded), 0x4E4F534A)
+        + encoded
+        + struct.pack("<II", 0, 0x004E4942)
+    )
+    path = tmp_path / "invalid.glb"
+    path.write_bytes(data)
+    proc = _run(
+        "inspect-meshes",
+        "--body", str(path),
+        "--garment", os.path.join(REPO, "examples", "external_garment_box_10mm_mm_zup.obj"),
+        "--unit", "m",
+        "--up-axis", "y",
+        "--out-report", str(tmp_path / "report.json"),
+    )
+    assert proc.returncode == 1
+    assert "FAIL:" in proc.stdout
+    assert "JSON root" in proc.stdout
 
 
 @pytest.mark.parametrize("index", [0.75, False, "0", -1, 2**64])

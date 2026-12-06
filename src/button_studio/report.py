@@ -179,5 +179,5 @@ def build_report(
 
 def write_report(report: Dict[str, Any], path: str) -> None:
     with open(path, "w") as fh:
-        json.dump(report, fh, indent=2, sort_keys=False)
+        json.dump(report, fh, indent=2, sort_keys=False, allow_nan=False)
         fh.write("\n")

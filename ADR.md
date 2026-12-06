@@ -435,19 +435,25 @@ analysis, never invert the colour ramp.
 
 OBJ supports position records and polygon faces, including negative position
 indices; polygons are fan-triangulated in source order. Clean GLB supports one
-mesh referenced by one untransformed node, indexed triangle primitives,
-float32 positions, and integer indices in the binary buffer. Sparse accessors,
-required extensions, primitive extensions, external buffers, and node
-transforms are rejected. These restrictions avoid silently applying an
-incomplete scene transform or extension implementation.
+mesh referenced by one untransformed scene-root node with no parent, indexed
+triangle primitives, float32 positions, and integer indices in one binary
+buffer. Primitives may share a `POSITION` accessor without duplicating its
+vertices, but every primitive's indices are bounded by that accessor. Sparse
+accessors, required extensions, primitive extensions, external buffers, and
+node/ancestor transforms are rejected. These restrictions avoid silently
+applying an incomplete scene transform or extension implementation.
 
 Both formats reject malformed indices, empty meshes, non-finite vertices, and
 degenerate faces. Bodies additionally pass the complete ADR-001 closed,
 connected, outward-oriented, non-self-intersecting manifold validation.
 Garments may be open but may not have edges shared by more than two faces.
-Unknown units/axes and unsupported extensions fail before measurement. A
-penetrating or intersecting garment still produces its report/GLB and exits
-non-zero; invalid input produces no inspection result.
+Unknown units/axes and unsupported extensions fail before measurement. Output
+paths that alias an input or each other (including symlinks and hard links) are
+rejected before writing. GLB export rejects positions outside finite float32
+range and its JSON serializer rejects non-finite numbers. Region bounds accept
+JSON numbers only, never booleans or numeric strings. A penetrating or
+intersecting garment still produces its report/GLB and exits non-zero; invalid
+input produces no inspection result.
 
 ## 6. Invariants and verification
 
@@ -463,10 +469,13 @@ non-zero; invalid input produces no inspection result.
 6. Existing report schema and frozen dress-and-inspect digest are unchanged.
 
 The analytical suite checks equivalent unit/frame conversion, OBJ and clean
-GLB equivalence, a box-piercing triangle whose three vertices are each +1 mm
-outside, hand-calculated region percentiles, GLB extras above the colour
-saturation limit, open/non-finite/degenerate geometry, unknown units, and
-out-of-range region indices. The CLI smoke fixture is a 2 m box and a
+GLB equivalence, shared-accessor topology, ancestor-transform rejection,
+malformed buffer references, a shallow-angle coplanar crossing, a box-piercing
+triangle whose three vertices are each +1 mm outside, hand-calculated region
+percentiles, GLB extras above the colour saturation limit,
+open/non-finite/degenerate geometry, unknown units, out-of-range region
+indices, output aliases, and float32 overflow. The CLI smoke fixture is a 2 m
+box and a
 concentric 2.02 m box in MM/Z-up: each garment corner is 10 mm beyond the body
 on all three axes, independently giving `sqrt(3) × 10 = 17.320508… mm` vertex
 clearance and zero surface intersections.
