@@ -13,12 +13,19 @@ from .body import make_mannequin
 from .external import ExternalInspectionOutput, inspect_external_meshes
 from .external_io import load_external_mesh, load_region_definitions, normalize_coordinates
 from .garment import GarmentSpec, build_garment
+from .grade import (
+    GradeComparisonOutput,
+    GradeSize,
+    compare_grades,
+    load_grade_manifest,
+    parse_paired_size,
+)
 from .inspect import InspectConfig, InspectionResult, inspect
 from .mesh import Mesh, ValidationError, validate_body, validate_garment
 from .pipeline import DressInspectOutput, dress_and_inspect
 from .sdf import SignedDistanceField
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 __all__ = [
     "Mesh",
@@ -39,5 +46,10 @@ __all__ = [
     "load_external_mesh",
     "load_region_definitions",
     "normalize_coordinates",
+    "GradeSize",
+    "GradeComparisonOutput",
+    "compare_grades",
+    "load_grade_manifest",
+    "parse_paired_size",
     "__version__",
 ]

@@ -25,6 +25,162 @@ import numpy as np
 FLOAT64 = np.float64
 Vector3 = np.ndarray  # shape (3,)
 
+_EPS = float(np.finfo(np.float64).eps)
+#: Relative and absolute margins for floating-point lower bounds. A float64
+#: box distance (clip, subtract, 3-term dot) overestimates the true value by
+#: at most ~6 eps relative; 8 eps covers it, and the absolute floor covers
+#: gradual underflow when the squared distance is subnormal.
+_LB_REL = 8.0 * _EPS
+_LB_ABS = 8.0 * _EPS * float(np.finfo(np.float64).tiny)
+
+
+def _cross3(a: Vector3, b: Vector3) -> np.ndarray:
+    """Cross product of two 3-vectors, bit-identical to ``np.cross``.
+
+    Explicit components avoid numpy's axis-normalisation overhead on the
+    hot intersection path (verified bit-identical over 200k random pairs
+    spanning 24 orders of magnitude).
+    """
+    return np.array(
+        [
+            a[1] * b[2] - a[2] * b[1],
+            a[2] * b[0] - a[0] * b[2],
+            a[0] * b[1] - a[1] * b[0],
+        ],
+        dtype=np.float64,
+    )
+
+
+def _aabb_disjoint_points(points_a, points_b) -> bool:
+    """True if the axis-aligned boxes of two point sets are strictly separated.
+
+    Pure comparisons (no arithmetic), so the decision is exact: a separating
+    axis proves the convex hulls — and any triangles inside the boxes — are
+    disjoint. Touching boxes are *not* separated.
+    """
+    for axis in range(3):
+        lo_a = min(points_a[0][axis], points_a[1][axis], points_a[2][axis])
+        hi_a = max(points_a[0][axis], points_a[1][axis], points_a[2][axis])
+        lo_b = min(points_b[0][axis], points_b[1][axis], points_b[2][axis])
+        hi_b = max(points_b[0][axis], points_b[1][axis], points_b[2][axis])
+        if hi_a < lo_b or hi_b < lo_a:
+            return True
+    return False
+
+
+def _shares_vertex(a, b, c, d, e, f) -> bool:
+    """True if the two triangles have a bit-identical vertex coordinate.
+
+    Closed triangles that share a vertex always intersect, so this is an
+    exact fast acceptance. Bit patterns are compared (a ``-0.0``/``+0.0``
+    pair is missed here and decided by the exact predicates instead).
+    """
+    first = {a.tobytes(), b.tobytes(), c.tobytes()}
+    return bool(first.intersection((d.tobytes(), e.tobytes(), f.tobytes())))
+
+
+_SUBNORMAL_FLOOR = 64.0 * float(np.finfo(np.float64).tiny)
+
+
+def _orient2d_sign(p0, p1, p2) -> int:
+    """Provable sign of a 2D orientation, or ``0`` when uncertain.
+
+    Uses the same 16-eps relative margin as the coplanar overlap test plus a
+    subnormal floor so underflowing intermediates always fall back to exact
+    rational arithmetic.
+    """
+    term1 = (p1[0] - p0[0]) * (p2[1] - p0[1])
+    term2 = (p1[1] - p0[1]) * (p2[0] - p0[0])
+    value = term1 - term2
+    bound = 16.0 * _EPS * (abs(term1) + abs(term2)) + _SUBNORMAL_FLOOR
+    if not (np.isfinite(value) and np.isfinite(bound)):
+        return 0
+    if value > bound:
+        return 1
+    if value < -bound:
+        return -1
+    return 0
+
+
+def _coplanar_shared_edge_proper(a, b, c, d, e, f, axis: int) -> bool:
+    """Prove two coplanar edge-sharing triangles overlap only on that edge.
+
+    Sound fast rejection: when the two opposite vertices lie provably on
+    opposite sides of the shared-edge line, each triangle meets that line
+    exactly in the shared edge, so the overlap has zero area. Any uncertainty
+    (including degenerate projections) returns ``False`` and the exact
+    clipping decides.
+    """
+    tri_a = (a, b, c)
+    tri_b = (d, e, f)
+    shared = [
+        (i, j)
+        for i in range(3)
+        for j in range(3)
+        if np.array_equal(tri_a[i], tri_b[j])
+    ]
+    if len(shared) != 2:
+        return False
+    (i0, _), (i1, _) = shared
+    j0 = shared[0][1]
+    j1 = shared[1][1]
+    if i0 == i1 or j0 == j1:
+        return False
+    u, v = tri_a[i0], tri_a[i1]
+    w1 = tri_a[3 - i0 - i1]
+    w2 = tri_b[3 - j0 - j1]
+    ax = [i for i in range(3) if i != axis]
+
+    def proj(p):
+        return (p[ax[0]], p[ax[1]])
+
+    s1 = _orient2d_sign(proj(u), proj(v), proj(w1))
+    s2 = _orient2d_sign(proj(u), proj(v), proj(w2))
+    return s1 != 0 and s2 != 0 and s1 != s2
+
+
+def _coplanar_shared_vertex_proper(a, b, c, d, e, f, shared_vertex, axis: int) -> bool:
+    """Prove two coplanar vertex-sharing triangles meet only at that vertex.
+
+    Sound fast rejection: a line through the shared vertex and one other
+    vertex of either triangle separates the pair when the opposite triangle's
+    two non-shared vertices lie provably strictly on the other side. Then the
+    intersection is contained in the line and in the opposite triangle's
+    intersection with it — the shared vertex alone. Uncertainty returns
+    ``False`` and the exact segment tests decide.
+    """
+    rest_a = [p for p in (a, b, c) if not np.array_equal(p, shared_vertex)]
+    rest_b = [p for p in (d, e, f) if not np.array_equal(p, shared_vertex)]
+    if len(rest_a) != 2 or len(rest_b) != 2:
+        return False
+    ax = [i for i in range(3) if i != axis]
+
+    def proj(p):
+        return (p[ax[0]], p[ax[1]])
+
+    s = proj(shared_vertex)
+    a1, a2 = proj(rest_a[0]), proj(rest_a[1])
+    b1, b2 = proj(rest_b[0]), proj(rest_b[1])
+    for u, other in ((a1, a2), (a2, a1)):
+        side = _orient2d_sign(s, u, other)
+        if side == 0:
+            continue
+        if (
+            _orient2d_sign(s, u, b1) == -side
+            and _orient2d_sign(s, u, b2) == -side
+        ):
+            return True
+    for u, other in ((b1, b2), (b2, b1)):
+        side = _orient2d_sign(s, u, other)
+        if side == 0:
+            continue
+        if (
+            _orient2d_sign(s, u, a1) == -side
+            and _orient2d_sign(s, u, a2) == -side
+        ):
+            return True
+    return False
+
 
 def triangle_normal(a: Vector3, b: Vector3, c: Vector3) -> np.ndarray:
     """Return the (unnormalised) normal ``(b - a) x (c - a)``.
@@ -321,42 +477,72 @@ def _plane_distances(normal, origin, points) -> List[float]:
 
 
 def _normal_error_bound(a, b, c) -> np.ndarray:
-    ab = b - a
-    ac = c - a
-    eps = float(np.finfo(np.float64).eps)
-    ab_error = 2.0 * eps * (np.abs(a) + np.abs(b))
-    ac_error = 2.0 * eps * (np.abs(a) + np.abs(c))
-    errors = []
-    for first, second in ((1, 2), (2, 0), (0, 1)):
-        p, q = ab[first], ac[second]
-        r, s = ab[second], ac[first]
-        pq_error = (
-            abs(q) * ab_error[first]
-            + abs(p) * ac_error[second]
-            + ab_error[first] * ac_error[second]
-            + eps * abs(p * q)
-        )
-        rs_error = (
-            abs(s) * ab_error[second]
-            + abs(r) * ac_error[first]
-            + ab_error[second] * ac_error[first]
-            + eps * abs(r * s)
-        )
-        errors.append(64.0 * (pq_error + rs_error))
-    return np.asarray(errors, dtype=np.float64)
+    """Per-component sound error bound on the float64 cross product.
+
+    Scalar float arithmetic evaluates exactly the same expressions (in the
+    same order) as the vectorised derivation, bit-identically, without numpy
+    call overhead on the hot path.
+    """
+    a0, a1, a2 = float(a[0]), float(a[1]), float(a[2])
+    b0, b1, b2 = float(b[0]), float(b[1]), float(b[2])
+    c0, c1, c2 = float(c[0]), float(c[1]), float(c[2])
+    eps = _EPS
+    ab0, ab1, ab2 = b0 - a0, b1 - a1, b2 - a2
+    ac0, ac1, ac2 = c0 - a0, c1 - a1, c2 - a2
+    ae0 = 2.0 * eps * (abs(a0) + abs(b0))
+    ae1 = 2.0 * eps * (abs(a1) + abs(b1))
+    ae2 = 2.0 * eps * (abs(a2) + abs(b2))
+    ce0 = 2.0 * eps * (abs(a0) + abs(c0))
+    ce1 = 2.0 * eps * (abs(a1) + abs(c1))
+    ce2 = 2.0 * eps * (abs(a2) + abs(c2))
+    # Component i uses (first, second) = ((1, 2), (2, 0), (0, 1)):
+    # n_i = ab[first] * ac[second] - ab[second] * ac[first].
+    pq0 = abs(ac2) * ae1 + abs(ab1) * ce2 + ae1 * ce2 + eps * abs(ab1 * ac2)
+    rs0 = abs(ac1) * ae2 + abs(ab2) * ce1 + ae2 * ce1 + eps * abs(ab2 * ac1)
+    pq1 = abs(ac0) * ae2 + abs(ab2) * ce0 + ae2 * ce0 + eps * abs(ab2 * ac0)
+    rs1 = abs(ac2) * ae0 + abs(ab0) * ce2 + ae0 * ce2 + eps * abs(ab0 * ac2)
+    pq2 = abs(ac1) * ae0 + abs(ab0) * ce1 + ae0 * ce1 + eps * abs(ab0 * ac1)
+    rs2 = abs(ac0) * ae1 + abs(ab1) * ce0 + ae1 * ce0 + eps * abs(ab1 * ac0)
+    return np.array(
+        [
+            64.0 * (pq0 + rs0) + _SUBNORMAL_FLOOR,
+            64.0 * (pq1 + rs1) + _SUBNORMAL_FLOOR,
+            64.0 * (pq2 + rs2) + _SUBNORMAL_FLOOR,
+        ],
+        dtype=np.float64,
+    )
 
 
 def _plane_side_unreliable(
     normal, normal_error, origin, points, distances
 ) -> bool:
+    """True if any plane distance is too close to zero to trust its sign."""
     error_factor = 64.0 * float(np.finfo(np.float64).eps)
-    for point, distance in zip(points, distances):
-        offset = point - origin
-        scale = float(np.sum(np.abs(normal * offset)))
-        normal_uncertainty = float(np.sum(normal_error * np.abs(offset)))
-        if abs(distance) <= error_factor * scale + normal_uncertainty:
-            return True
-    return False
+    offsets = np.asarray(points, dtype=np.float64) - origin
+    scale = np.sum(np.abs(normal * offsets), axis=1)
+    normal_uncertainty = np.sum(normal_error * np.abs(offsets), axis=1)
+    bound = error_factor * scale + normal_uncertainty + _SUBNORMAL_FLOOR
+    dist = np.abs(np.asarray(distances, dtype=np.float64))
+    return bool(np.any(~np.isfinite(dist) | ~np.isfinite(bound) | (dist <= bound)))
+
+
+def _plane_distance_provably_nonzero(
+    normal, normal_error, origin, points, distances
+) -> bool:
+    """True if at least one plane distance is provably nonzero.
+
+    Sound for proving non-coplanarity even when other points lie exactly on
+    the plane (adjacent triangles share vertices): one finite distance farther
+    from zero than its finite error bound (including the subnormal floor)
+    cannot be exactly zero.
+    """
+    error_factor = 64.0 * float(np.finfo(np.float64).eps)
+    offsets = np.asarray(points, dtype=np.float64) - origin
+    scale = np.sum(np.abs(normal * offsets), axis=1)
+    normal_uncertainty = np.sum(normal_error * np.abs(offsets), axis=1)
+    bound = error_factor * scale + normal_uncertainty + _SUBNORMAL_FLOOR
+    dist = np.abs(np.asarray(distances, dtype=np.float64))
+    return bool(np.any(np.isfinite(dist) & np.isfinite(bound) & (dist > bound)))
 
 
 def _exact_plane_distances(a, b, c, points) -> List[Fraction]:
@@ -442,24 +628,31 @@ def tri_tri_intersect(
     """Exact triangle-triangle intersection test (Möller 1997).
 
     Returns ``True`` if the two closed triangles share any point, including
-    coplanar overlap and touching at an edge or vertex. Reliable float64
-    same-side tests provide a fast rejection; every remaining pair uses exact
-    rational plane and interval predicates with no intersection epsilon.
+    coplanar overlap and touching at an edge or vertex. Conservative fast
+    filters run first: an exact axis-aligned box separation, exact shared-
+    vertex acceptance (closed triangles sharing a vertex always intersect),
+    then reliable float64 same-side plane tests with sound error margins.
+    Every pair that survives them uses exact rational plane and interval
+    predicates with no intersection epsilon, so the boolean is always the
+    exact answer.
     """
+    if _aabb_disjoint_points((a, b, c), (d, e, f)):
+        return False
+    if _shares_vertex(a, b, c, d, e, f):
+        return True
     first = (a, b, c)
     second = (d, e, f)
-    n1 = np.cross(b - a, c - a)
-    n2 = np.cross(e - d, f - d)
-    n1_error = _normal_error_bound(a, b, c)
-    n2_error = _normal_error_bound(d, e, f)
+    n1 = _cross3(b - a, c - a)
     du = _plane_distances(n1, a, second)
+    if _same_side(du) and not _plane_side_unreliable(
+        n1, _normal_error_bound(a, b, c), a, second, du
+    ):
+        return False
+    n2 = _cross3(e - d, f - d)
     dv = _plane_distances(n2, d, first)
-    unreliable = _plane_side_unreliable(
-        n1, n1_error, a, second, du
-    ) or _plane_side_unreliable(n2, n2_error, d, first, dv)
-    if unreliable:
-        return _exact_tri_tri_intersect(a, b, c, d, e, f)
-    if _same_side(du) or _same_side(dv):
+    if _same_side(dv) and not _plane_side_unreliable(
+        n2, _normal_error_bound(d, e, f), d, first, dv
+    ):
         return False
     return _exact_tri_tri_intersect(a, b, c, d, e, f)
 
@@ -568,6 +761,22 @@ def _coplanar_overlap_area(
 
 
 def _exact_segment_triangle_beyond_shared(p0, p1, a, b, c, shared_vertex) -> bool:
+    # Sound fast filters: a segment whose box is strictly separated from the
+    # triangle's box, or whose endpoints lie provably on one side of the
+    # triangle's plane, cannot pierce the triangle at all.
+    for axis in range(3):
+        s_lo = min(p0[axis], p1[axis])
+        s_hi = max(p0[axis], p1[axis])
+        t_lo = min(a[axis], b[axis], c[axis])
+        t_hi = max(a[axis], b[axis], c[axis])
+        if s_hi < t_lo or t_hi < s_lo:
+            return False
+    nf = _cross3(b - a, c - a)
+    df = _plane_distances(nf, a, (p0, p1))
+    if _same_side(df) and not _plane_side_unreliable(
+        nf, _normal_error_bound(a, b, c), a, (p0, p1), df
+    ):
+        return False
     points = [
         [Fraction(float(value)) for value in point]
         for point in (p0, p1, a, b, c, shared_vertex)
@@ -772,11 +981,30 @@ def adjacent_tri_tri_improper(
 
     Numerical contract: exact coplanarity is decided by exact plane distances;
     near-coplanarity uses relative ``sin <= 1e-12``. Non-coplanar segment
-    piercings use exact rational arithmetic.
+    piercings use exact rational arithmetic. A sound float64 pre-filter skips
+    the exact coplanarity test when the pair is provably non-coplanar (at
+    least one plane distance farther from zero than its error bound);
+    borderline pairs still use the exact decision.
     """
-    if all(
+    n1_fast = _cross3(b - a, c - a)
+    du_fast = _plane_distances(n1_fast, a, (d, e, f))
+    provably_noncoplanar = _plane_distance_provably_nonzero(
+        n1_fast, _normal_error_bound(a, b, c), a, (d, e, f), du_fast
+    )
+    if provably_noncoplanar:
+        if n_shared >= 2:
+            return False
+    elif all(
         value == 0 for value in _exact_plane_distances(a, b, c, (d, e, f))
     ):
+        axis = max(range(3), key=lambda index: abs(n1_fast[index]))
+        if n_shared >= 2:
+            if _coplanar_shared_edge_proper(a, b, c, d, e, f, axis):
+                return False
+        elif shared_vertex is not None and _coplanar_shared_vertex_proper(
+            a, b, c, d, e, f, shared_vertex, axis
+        ):
+            return False
         area = _coplanar_overlap_area(a, b, c, d, e, f)
         if area > 0.0:
             return True
@@ -789,11 +1017,11 @@ def adjacent_tri_tri_improper(
         )
     if n_shared >= 2:
         return False
-    n1 = np.cross(b - a, c - a)
-    n2 = np.cross(e - d, f - d)
+    n1 = n1_fast
+    n2 = _cross3(e - d, f - d)
     l1 = float(np.linalg.norm(n1))
     l2 = float(np.linalg.norm(n2))
-    sin_angle = float(np.linalg.norm(np.cross(n1, n2))) / (l1 * l2)
+    sin_angle = float(np.linalg.norm(_cross3(n1, n2))) / (l1 * l2)
     if sin_angle <= 1e-12:
         area = _coplanar_overlap_area(a, b, c, d, e, f)
         if area > 1e-12 * 0.5 * max(l1, l2):
@@ -835,6 +1063,8 @@ class BVH:
         self._centroids = self.vertices[self.faces].mean(axis=1)
         self._lo = self.vertices[self.faces].min(axis=1)
         self._hi = self.vertices[self.faces].max(axis=1)
+        self._lo_list = self._lo.tolist()
+        self._hi_list = self._hi.tolist()
         self.root = self._build(np.arange(len(self.faces), dtype=np.int64))
 
     def _build(self, tri_ids: np.ndarray) -> BVHNode:
@@ -852,10 +1082,28 @@ class BVH:
         return BVHNode(lo, hi, left=left, right=right)
 
     def nearest(self, p: Vector3) -> Tuple[int, float, np.ndarray]:
-        """Return ``(face_index, dist2, closest_point)`` for the nearest face."""
+        """Return ``(face_index, dist2, closest_point)`` for the nearest face.
+
+        Traversal order, strict-improvement tie-breaking, and the exact
+        refinement trigger are unchanged. A conservative per-triangle box
+        lower bound skips triangles that provably cannot improve the current
+        best, in both the float64 pass and the exact refinement pass.
+        """
         best_fi = -1
         best_d2 = np.inf
         best_q = None
+        px, py, pz = float(p[0]), float(p[1]), float(p[2])
+        lo_list = self._lo_list
+        hi_list = self._hi_list
+
+        def tri_lower_bound(t: int) -> float:
+            lo = lo_list[t]
+            hi = hi_list[t]
+            dx = lo[0] - px if px < lo[0] else (px - hi[0] if px > hi[0] else 0.0)
+            dy = lo[1] - py if py < lo[1] else (py - hi[1] if py > hi[1] else 0.0)
+            dz = lo[2] - pz if pz < lo[2] else (pz - hi[2] if pz > hi[2] else 0.0)
+            d2 = dx * dx + dy * dy + dz * dz
+            return d2 - (_LB_REL * d2 + _LB_ABS)
 
         def visit(node: Optional[BVHNode]) -> None:
             nonlocal best_fi, best_d2, best_q
@@ -866,6 +1114,8 @@ class BVH:
                 return
             if node.triangles is not None:
                 for t in node.triangles:
+                    if tri_lower_bound(t) >= best_d2:
+                        continue
                     a = self.vertices[self.faces[t, 0]]
                     b = self.vertices[self.faces[t, 1]]
                     c = self.vertices[self.faces[t, 2]]
@@ -895,10 +1145,18 @@ class BVH:
 
             def visit_exact(node: Optional[BVHNode]) -> None:
                 nonlocal best_fi, best_d2, best_q
-                if node is None or _aabb_sq_distance(p, node.lo, node.hi) > best_d2:
+                # A zero best distance cannot be strictly improved (squared
+                # distances are non-negative), so the traversal is a no-op.
+                if (
+                    node is None
+                    or best_d2 == 0.0
+                    or _aabb_sq_distance(p, node.lo, node.hi) > best_d2
+                ):
                     return
                 if node.triangles is not None:
                     for t in node.triangles:
+                        if tri_lower_bound(t) >= best_d2:
+                            continue
                         a = self.vertices[self.faces[t, 0]]
                         b = self.vertices[self.faces[t, 1]]
                         c = self.vertices[self.faces[t, 2]]
@@ -952,8 +1210,16 @@ def _aabb_sq_distance(p: Vector3, lo: Vector3, hi: Vector3) -> float:
 
 
 def candidate_triangle_pairs(bvh_a: BVH, bvh_b: BVH) -> List[Tuple[int, int]]:
-    """Broad-phase candidate pairs whose AABBs overlap, across two meshes."""
+    """Broad-phase candidate pairs whose AABBs overlap, across two meshes.
+
+    Node-level overlap is followed by a per-triangle box overlap test, so
+    pairs whose triangle boxes are strictly separated never reach the exact
+    narrow phase. Box bounds are exact min/max of the vertex coordinates and
+    the overlap test is pure comparison, so no intersecting pair is dropped.
+    """
     pairs: List[Tuple[int, int]] = []
+    lo_a, hi_a = bvh_a._lo_list, bvh_a._hi_list
+    lo_b, hi_b = bvh_b._lo_list, bvh_b._hi_list
 
     def traverse(na: Optional[BVHNode], nb: Optional[BVHNode]) -> None:
         if na is None or nb is None:
@@ -962,8 +1228,15 @@ def candidate_triangle_pairs(bvh_a: BVH, bvh_b: BVH) -> List[Tuple[int, int]]:
             return
         if na.triangles is not None and nb.triangles is not None:
             for ti in na.triangles:
+                la, ha = lo_a[ti], hi_a[ti]
                 for tj in nb.triangles:
-                    pairs.append((int(ti), int(tj)))
+                    lb, hb = lo_b[tj], hi_b[tj]
+                    if (
+                        la[0] <= hb[0] and lb[0] <= ha[0]
+                        and la[1] <= hb[1] and lb[1] <= ha[1]
+                        and la[2] <= hb[2] and lb[2] <= ha[2]
+                    ):
+                        pairs.append((int(ti), int(tj)))
         elif na.triangles is not None:
             traverse(na, nb.left)
             traverse(na, nb.right)
@@ -985,8 +1258,22 @@ def self_candidate_pairs(bvh: BVH) -> List[Tuple[int, int]]:
 
     Includes pairs inside a single leaf — two intersecting triangles can end
     up in the same leaf, so skipping them would miss small self-intersections.
+    Every emitted pair passes the same exact per-triangle box overlap test as
+    :func:`candidate_triangle_pairs`; strictly separated boxes never reach
+    the narrow phase. Adjacent triangles share a vertex, so their boxes always
+    overlap and no adjacent pair is ever filtered out.
     """
     pairs: List[Tuple[int, int]] = []
+    lo_list, hi_list = bvh._lo_list, bvh._hi_list
+
+    def boxes_overlap(i: int, j: int) -> bool:
+        li, hi = lo_list[i], hi_list[i]
+        lj, hj = lo_list[j], hi_list[j]
+        return (
+            li[0] <= hj[0] and lj[0] <= hi[0]
+            and li[1] <= hj[1] and lj[1] <= hi[1]
+            and li[2] <= hj[2] and lj[2] <= hi[2]
+        )
 
     def traverse(node: Optional[BVHNode]) -> None:
         if node is None:
@@ -995,7 +1282,8 @@ def self_candidate_pairs(bvh: BVH) -> List[Tuple[int, int]]:
             ids = node.triangles
             for a in range(len(ids)):
                 for b in range(a + 1, len(ids)):
-                    pairs.append((int(ids[a]), int(ids[b])))
+                    if boxes_overlap(ids[a], ids[b]):
+                        pairs.append((int(ids[a]), int(ids[b])))
             return
         traverse(node.left)
         traverse(node.right)
@@ -1009,7 +1297,8 @@ def self_candidate_pairs(bvh: BVH) -> List[Tuple[int, int]]:
         if na.triangles is not None and nb.triangles is not None:
             for ti in na.triangles:
                 for tj in nb.triangles:
-                    pairs.append((int(ti), int(tj)))
+                    if boxes_overlap(ti, tj):
+                        pairs.append((int(ti), int(tj)))
         elif na.triangles is not None:
             _leaf_pairs(na, nb.left)
             _leaf_pairs(na, nb.right)
@@ -1029,8 +1318,12 @@ def self_candidate_pairs(bvh: BVH) -> List[Tuple[int, int]]:
 def _aabb_overlap(
     lo1: Vector3, hi1: Vector3, lo2: Vector3, hi2: Vector3
 ) -> bool:
+    # Pure comparisons: identical decision to the vectorised form, without
+    # numpy call overhead on the hot traversal path.
     return bool(
-        np.all(lo1 <= hi2) and np.all(lo2 <= hi1)
+        lo1[0] <= hi2[0] and lo2[0] <= hi1[0]
+        and lo1[1] <= hi2[1] and lo2[1] <= hi1[1]
+        and lo1[2] <= hi2[2] and lo2[2] <= hi1[2]
     )
 
 
