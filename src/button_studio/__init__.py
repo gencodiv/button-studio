@@ -10,6 +10,8 @@ See ``ADR.md`` for the design rationale and the public primary sources.
 """
 
 from .body import make_mannequin
+from .external import ExternalInspectionOutput, inspect_external_meshes
+from .external_io import load_external_mesh, load_region_definitions, normalize_coordinates
 from .garment import GarmentSpec, build_garment
 from .inspect import InspectConfig, InspectionResult, inspect
 from .mesh import Mesh, ValidationError, validate_body, validate_garment
@@ -32,5 +34,10 @@ __all__ = [
     "make_mannequin",
     "dress_and_inspect",
     "DressInspectOutput",
+    "ExternalInspectionOutput",
+    "inspect_external_meshes",
+    "load_external_mesh",
+    "load_region_definitions",
+    "normalize_coordinates",
     "__version__",
 ]

@@ -76,10 +76,10 @@ class Mesh:
 
 
 def signed_volume(vertices: np.ndarray, faces: np.ndarray) -> float:
-    """Signed volume of a closed mesh (positive if outward-oriented)."""
+    """Signed volume about the first vertex (positive if outward-oriented)."""
     v = np.asarray(vertices, dtype=np.float64)
     f = np.asarray(faces, dtype=np.int64)
-    tris = v[f]  # (M, 3, 3)
+    tris = v[f] - v[0]
     return float(np.einsum("ij,ij->i", tris[:, 0], np.cross(tris[:, 1], tris[:, 2])).sum()) / 6.0
 
 

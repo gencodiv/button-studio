@@ -126,7 +126,8 @@ def build_report(
             "collision_guarantees": (
                 "body_garment_intersecting_triangles and "
                 "garment_self_intersecting_triangles are EXACT triangle-triangle "
-                "intersection tests (Moeller 1997, float64, no epsilon) — they "
+                "intersection tests (Moeller 1997, reliable float64 same-side "
+                "culling followed by exact rational plane/interval predicates) — they "
                 "hold for the whole surface, not just sample points."
             ),
             "sampled_measurements": (
@@ -179,5 +180,5 @@ def build_report(
 
 def write_report(report: Dict[str, Any], path: str) -> None:
     with open(path, "w") as fh:
-        json.dump(report, fh, indent=2, sort_keys=False)
+        json.dump(report, fh, indent=2, sort_keys=False, allow_nan=False)
         fh.write("\n")

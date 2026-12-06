@@ -130,7 +130,9 @@ touching at one vertex, whose link is two disjoint cycles) are refused. The
 sign tests assume one outward-oriented volume: an inward or nested component
 breaks them even when the aggregate signed volume is positive. With one
 connected component, the aggregate outward-volume check is exactly the
-per-component orientation check.
+per-component orientation check. Signed volume is evaluated about the first
+vertex rather than the global origin, avoiding translation-induced
+cancellation for coordinates far from the origin.
 
 **Scale and degeneracy contract.** Coordinates are metres; validation is
 scale-invariant (no rescaling, no absolute size bound). The exact
@@ -223,7 +225,8 @@ AABB grown by a fixed margin.
 The acceptance is a frozen, versioned gate set (`button-studio-gates/v1`):
 
 1. `body_garment_intersecting_triangles == 0` — exact triangle-triangle
-   intersection (Möller 1997, float64, no epsilon), candidate search by an
+   intersection (Möller 1997, reliable float64 same-side culling followed by
+   exact rational plane/interval predicates), candidate search by an
    independent bounding-volume hierarchy.
 2. `garment_self_intersecting_triangles == 0` — pairs sharing a vertex or
    edge are tested for intersection beyond the shared simplex (coplanar
@@ -325,3 +328,167 @@ face-interior sample is enabled.
   Precedent for the winding number as a robust inside/outside membership
   test; here it is authoritative over the local normal test at ambiguous
   closest points.
+
+---
+
+# ADR-002 — External meshes cross one explicit coordinate boundary and retain two independent penetration signals
+
+- **Status:** Accepted
+- **Date:** 2026-12-06
+- **Scope:** `inspect-meshes`, external OBJ/clean-GLB loading, region summaries,
+  and numerical GLB extras. ADR-001 and the existing dress-and-inspect report
+  schema remain unchanged.
+
+## 1. Context and outcome
+
+The operator needs to measure an existing body/garment pair without building a
+synthetic mannequin. The acceptance condition is a reproducible CLI run that
+normalizes explicit input units and axes, reports vertex clearance separately
+from whole-triangle surface intersections, and attributes both signals to
+caller-defined garment regions. A triangle must still be reported when its
+interior crosses the body while all three vertices have positive clearance.
+
+The affected entry point is `button-studio inspect-meshes`. `external_io` owns
+parsing, normalization, and region selection; `external` owns the external
+report; the existing `inspect`, SDF, geometry, and GLB modules remain the
+measurement and export authorities. No dependency is added.
+
+## 2. Coordinate normalization options
+
+### Option A — Normalize in place and repair orientation when needed
+
+Scale vertices, swap or negate axes according to the requested convention, and
+reverse faces if the resulting body volume is negative.
+
+* **Pros.** Accepts a broader range of accidentally inverted inputs.
+* **Cons.** A reflection or silent face reversal changes the producer's data
+  and can conceal a frame mistake. Sign preservation becomes difficult to
+  audit, violating the fail-closed body contract.
+
+### Option B — One explicit positive-determinant rigid rotation and positive scale
+
+Require `--unit {m,cm,mm}` and `--up-axis {y,z}`. Apply the scale exactly once.
+For Z-up input use `(x, y, z) -> (x, z, -y)`; for Y-up input use identity. Keep
+the face index order unchanged. The rotation matrix has determinant exactly
+`+1` and is recorded in the report.
+
+* **Pros.** Distances in equivalent unit/frame representations are identical;
+  winding and outward orientation are preserved by construction; no repair is
+  hidden from the caller.
+* **Cons.** Inverted bodies and files with undocumented conventions are
+  rejected rather than repaired.
+
+**Decision:** Option B. Non-finite values are rejected before and after
+normalization. A non-outward body remains invalid; the loader never reverses
+its faces.
+
+## 3. Penetration reporting options
+
+### Option A — Increase SDF sampling until vertex and surface results agree
+
+Sample face centroids or denser barycentric grids and infer surface penetration
+from negative samples.
+
+* **Pros.** One reporting mechanism and straightforward region assignment.
+* **Cons.** No finite sample set proves absence of a crossing. A piercing
+  triangle with three positive vertices can still be missed, and denser
+  sampling changes the meaning of the percentiles.
+
+### Option B — Report vertex SDF statistics and exact surface intersections independently
+
+Use vertex-only SDF sampling for `vertex_clearance`, including `min_mm`,
+`median_mm`, `p05_mm`, `p95_mm`, and penetration counts. Independently run the
+existing exact triangle–triangle test for `surface_intersections` and list the
+body/garment face pairs. Keep both fields in every region summary.
+
+* **Pros.** The positive-vertex/interior-piercing case is explicit; sampled
+  statistics do not acquire an unintended collision-guarantee meaning; the
+  existing verified intersection implementation is reused.
+* **Cons.** The two counts can legitimately disagree and require documentation.
+  Vertex clearance alone does not measure the deepest interior penetration.
+
+**Decision:** Option B. Region percentiles use only member garment vertices and
+NumPy's linear percentile interpolation. A region's
+`surface_intersection_count` is the number of intersecting garment triangles
+with at least one member vertex, not the number of body/garment pairs. Regions
+may overlap or leave vertices unassigned; each region is an independent
+selector, not a partition.
+
+## 4. Region and GLB data ownership
+
+Region JSON selects garment vertices by exactly one of:
+
+* `vertex_indices`: zero-based indices into the loaded garment;
+* `y_band_m`: inclusive `[minimum, maximum]` canonical Y coordinates;
+* `bounds_m`: inclusive canonical `[[min_x,min_y,min_z],
+  [max_x,max_y,max_z]]` corners.
+
+Region coordinates always use normalized metres and Y-up, regardless of input
+unit or axis. Duplicate names, duplicate explicit indices, malformed bounds,
+and out-of-range indices are validation errors. Empty selections are retained
+with null distance statistics rather than fabricated zeroes.
+
+The colour ramp remains a visual aid and saturates at ±20 mm. The garment GLB
+mesh's `extras.button_studio` stores full-precision numerical vertex clearance
+in millimetres, penetrating indices, region definitions, member indices, and
+region summaries. Consumers must read those extras for numerical or regional
+analysis, never invert the colour ramp.
+
+## 5. External format boundary and failure modes
+
+OBJ supports position records and polygon faces, including negative position
+indices; polygons are fan-triangulated in source order. Clean GLB supports one
+mesh referenced by one untransformed scene-root node with no parent, indexed
+triangle primitives, float32 positions, and integer indices in one binary
+buffer. Primitives may share a `POSITION` accessor without duplicating its
+vertices, but every primitive's indices are bounded by that accessor. Sparse
+accessors, required/node/primitive extensions, external buffers, skins, morph
+targets/weights, and node/ancestor transforms are rejected. Every input vertex
+must be referenced by a face: stray vertices are rejected rather than dropped,
+so region indices cannot shift and unused coordinates cannot widen the body
+box or enter percentiles. These restrictions avoid silently applying an
+incomplete scene transform, deformation, or extension implementation.
+
+Both formats reject malformed indices, empty meshes, non-finite vertices, and
+degenerate faces. Bodies additionally pass the complete ADR-001 closed,
+connected, outward-oriented, non-self-intersecting manifold validation.
+Garments may be open but may not have edges shared by more than two faces.
+Unknown units/axes and unsupported extensions fail before measurement. Output
+paths that alias an input or each other (including symlinks and hard links) are
+rejected before writing (with symlinks resolved before `..` normalization).
+GLB export rejects positions outside finite float32 range and triangles that
+become degenerate after float32 quantization; its JSON serializer rejects
+non-finite numbers, and zero/cancelled
+vertex normals are refused rather than written as invalid glTF unit vectors.
+Region bounds accept JSON numbers only, never booleans or numeric strings.
+MM/CM conversion uses decimal-equivalent division so inclusive region bounds
+match their metre representations. Float64 arithmetic overflow during
+inspection is surfaced as a typed validation error. A penetrating or
+intersecting garment still produces its report/GLB and exits non-zero; invalid
+input produces no inspection result.
+
+## 6. Invariants and verification
+
+1. Unit scaling is positive, the axis rotation determinant is exactly `+1`,
+   and face winding is unchanged.
+2. Equivalent MM/Z-up and M/Y-up inputs yield the same canonical vertices and
+   signed distances within float64 conversion tolerance.
+3. `vertex_clearance` describes vertices only; `surface_intersections`
+   describes exact whole-surface triangle pairs only.
+4. Region statistics are deterministic functions of canonical garment vertex
+   indices and the declared selectors.
+5. GLB numerical extras, not saturated colours, are authoritative on read-back.
+6. Existing report schema and frozen dress-and-inspect digest are unchanged.
+
+The analytical suite checks equivalent unit/frame conversion, OBJ and clean
+GLB equivalence, shared-accessor topology, ancestor-transform rejection,
+malformed buffer references, a shallow-angle coplanar crossing, a box-piercing
+triangle whose three vertices are each +1 mm outside, hand-calculated region
+percentiles, GLB extras above the colour saturation limit,
+open/non-finite/degenerate geometry, unknown units, out-of-range region
+indices, output aliases, float32 overflow, cancelled normals, coplanar
+plane-distance cancellation, sliver-normal uncertainty, and signed-volume
+cancellation under large translation. The CLI smoke fixture is a 2 m box and a
+concentric 2.02 m box in MM/Z-up: each garment corner is 10 mm beyond the body
+on all three axes, independently giving `sqrt(3) × 10 = 17.320508… mm` vertex
+clearance and zero surface intersections.

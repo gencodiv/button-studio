@@ -21,7 +21,7 @@ from typing import Dict, List, Optional
 
 import numpy as np
 
-from .mesh import Mesh, vertex_normals
+from .mesh import Mesh, ValidationError, vertex_normals
 from .units import m_to_mm
 
 GLTF_MAGIC = 0x46546C67
@@ -53,10 +53,34 @@ def _pad4(n: int) -> int:
 class _Primitive:
     def __init__(self, name: str, positions: np.ndarray, indices: np.ndarray, colors: np.ndarray):
         self.name = name
-        self.positions = np.ascontiguousarray(positions, dtype=np.float32)
+        raw_positions = np.asarray(positions, dtype=np.float64)
+        if not np.all(np.isfinite(raw_positions)) or np.any(
+            np.abs(raw_positions) > np.finfo(np.float32).max
+        ):
+            raise ValidationError("GLB positions must be finite float32 values")
+        self.positions = np.ascontiguousarray(raw_positions, dtype=np.float32)
         self.indices = np.ascontiguousarray(indices, dtype=np.uint32)
+        quantized_triangles = self.positions.astype(np.float64)[self.indices]
+        area_normals = np.cross(
+            quantized_triangles[:, 1] - quantized_triangles[:, 0],
+            quantized_triangles[:, 2] - quantized_triangles[:, 0],
+        )
+        if np.any(np.linalg.norm(area_normals, axis=1) == 0.0):
+            raise ValidationError(
+                f"{name}: float32 quantization makes a GLB triangle degenerate"
+            )
         self.colors = np.ascontiguousarray(colors, dtype=np.float32)
         self.normals = None  # set later
+
+
+def _export_normals(mesh: Mesh) -> np.ndarray:
+    normals = vertex_normals(mesh.vertices, mesh.faces)
+    lengths = np.linalg.norm(normals, axis=1)
+    if not np.all(np.isfinite(normals)) or np.any(lengths == 0.0):
+        raise ValidationError(
+            f"{mesh.name}: GLB export requires a non-zero finite normal at every vertex"
+        )
+    return np.ascontiguousarray(normals, dtype=np.float32)
 
 
 def write_glb(
@@ -64,18 +88,22 @@ def write_glb(
     garment_colors: np.ndarray,
     body: Mesh,
     path: str,
+    garment_extras: Optional[Dict[str, object]] = None,
 ) -> None:
-    """Write a two-mesh GLB with a clearance colour map on the garment."""
+    """Write a two-mesh GLB with colours and optional numerical garment extras."""
     gprim = _Primitive("garment", garment.vertices, garment.faces, garment_colors)
     bprim = _Primitive("body", body.vertices, body.faces, np.tile(BODY_COLOR, (body.n_vertices, 1)))
-    gprim.normals = np.ascontiguousarray(vertex_normals(garment.vertices, garment.faces), dtype=np.float32)
-    bprim.normals = np.ascontiguousarray(vertex_normals(body.vertices, body.faces), dtype=np.float32)
-    data = _build_glb([gprim, bprim])
+    gprim.normals = _export_normals(garment)
+    bprim.normals = _export_normals(body)
+    data = _build_glb([gprim, bprim], garment_extras=garment_extras)
     with open(path, "wb") as fh:
         fh.write(data)
 
 
-def _build_glb(primitives: List[_Primitive]) -> bytes:
+def _build_glb(
+    primitives: List[_Primitive],
+    garment_extras: Optional[Dict[str, object]] = None,
+) -> bytes:
     # Lay out the BIN chunk.
     bin_parts: List[bytes] = []
     json_chunks = {
@@ -160,11 +188,17 @@ def _build_glb(primitives: List[_Primitive]) -> bytes:
                 ]
             }
         )
+        if pi == 0 and garment_extras is not None:
+            json_chunks["meshes"][-1]["extras"] = {
+                "button_studio": garment_extras
+            }
 
     bin_data = b"".join(bin_parts)
     json_chunks["buffers"] = [{"byteLength": len(bin_data)}]
 
-    json_bytes = json.dumps(json_chunks, separators=(",", ":")).encode("utf-8")
+    json_bytes = json.dumps(
+        json_chunks, separators=(",", ":"), allow_nan=False
+    ).encode("utf-8")
     json_bytes += b" " * (_pad4(len(json_bytes)) - len(json_bytes))
 
     total = 12 + 8 + len(json_bytes) + 8 + len(bin_data)
@@ -196,8 +230,8 @@ def _vec3_accessor(buffer_view: int, count: int) -> dict:
     }
 
 
-def read_glb(path: str) -> Dict[str, Dict[str, Optional[np.ndarray]]]:
-    """Parse a Button Studio GLB and return per-mesh positions/indices/colors."""
+def read_glb(path: str) -> Dict[str, Dict[str, object]]:
+    """Parse a Button Studio GLB and return geometry, colors, and extras."""
     with open(path, "rb") as fh:
         data = fh.read()
 
@@ -220,7 +254,7 @@ def read_glb(path: str) -> Dict[str, Dict[str, Optional[np.ndarray]]]:
     gltf = json.loads(json_bytes.decode("utf-8"))
     buffer = bin_data
 
-    out: Dict[str, Dict[str, Optional[np.ndarray]]] = {}
+    out: Dict[str, Dict[str, object]] = {}
     for mesh, node in zip(gltf["meshes"], gltf["nodes"]):
         name = node.get("name", "mesh")
         prim = mesh["primitives"][0]
@@ -243,5 +277,10 @@ def read_glb(path: str) -> Dict[str, Dict[str, Optional[np.ndarray]]]:
         positions = read_accessor(attrs["POSITION"])
         indices = read_accessor(prim["indices"]).reshape(-1, 3)
         colors = read_accessor(attrs["COLOR_0"]) if "COLOR_0" in attrs else None
-        out[name] = {"positions": positions, "indices": indices, "colors": colors}
+        out[name] = {
+            "positions": positions,
+            "indices": indices,
+            "colors": colors,
+            "extras": mesh.get("extras"),
+        }
     return out

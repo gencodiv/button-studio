@@ -17,6 +17,7 @@ References
 from __future__ import annotations
 
 from dataclasses import dataclass
+from fractions import Fraction
 from typing import List, Optional, Tuple
 
 import numpy as np
@@ -38,6 +39,73 @@ def triangle_area(a: Vector3, b: Vector3, c: Vector3) -> float:
     return 0.5 * float(np.linalg.norm(triangle_normal(a, b, c)))
 
 
+def _exact_point_triangle_closest(
+    p: Vector3, a: Vector3, b: Vector3, c: Vector3
+) -> Tuple[np.ndarray, float]:
+    pv = [Fraction(float(value)) for value in p]
+    av = [Fraction(float(value)) for value in a]
+    bv = [Fraction(float(value)) for value in b]
+    cv = [Fraction(float(value)) for value in c]
+
+    def subtract(first, second):
+        return [first[index] - second[index] for index in range(3)]
+
+    def dot(first, second):
+        return sum(first[index] * second[index] for index in range(3))
+
+    ab = subtract(bv, av)
+    ac = subtract(cv, av)
+    ap = subtract(pv, av)
+    d1 = dot(ab, ap)
+    d2 = dot(ac, ap)
+    if d1 <= 0 and d2 <= 0:
+        q = av
+    else:
+        bp = subtract(pv, bv)
+        d3 = dot(ab, bp)
+        d4 = dot(ac, bp)
+        if d3 >= 0 and d4 <= d3:
+            q = bv
+        else:
+            vc = d1 * d4 - d3 * d2
+            if vc <= 0 and d1 >= 0 and d3 <= 0:
+                v = d1 / (d1 - d3)
+                q = [av[index] + v * ab[index] for index in range(3)]
+            else:
+                cp = subtract(pv, cv)
+                d5 = dot(ab, cp)
+                d6 = dot(ac, cp)
+                if d6 >= 0 and d5 <= d6:
+                    q = cv
+                else:
+                    vb = d5 * d2 - d1 * d6
+                    if vb <= 0 and d2 >= 0 and d6 <= 0:
+                        w = d2 / (d2 - d6)
+                        q = [av[index] + w * ac[index] for index in range(3)]
+                    else:
+                        va = d3 * d6 - d5 * d4
+                        if va <= 0 and (d4 - d3) >= 0 and (d5 - d6) >= 0:
+                            w = (d4 - d3) / ((d4 - d3) + (d5 - d6))
+                            q = [
+                                bv[index] + w * (cv[index] - bv[index])
+                                for index in range(3)
+                            ]
+                        else:
+                            denom = va + vb + vc
+                            v = vb / denom
+                            w = vc / denom
+                            q = [
+                                av[index] + v * ab[index] + w * ac[index]
+                                for index in range(3)
+                            ]
+    offset = subtract(pv, q)
+    distance_squared = dot(offset, offset)
+    return (
+        np.asarray([float(value) for value in q], dtype=np.float64),
+        float(distance_squared),
+    )
+
+
 def point_triangle_closest(
     p: Vector3, a: Vector3, b: Vector3, c: Vector3
 ) -> Tuple[np.ndarray, float]:
@@ -45,11 +113,19 @@ def point_triangle_closest(
 
     Returns ``(q, dist2)`` where ``q`` is the closest surface point and
     ``dist2`` the squared distance. Uses the region-classification method from
-    Ericson, *Real-Time Collision Detection* (2004), section 5.1.5.
+    Ericson, *Real-Time Collision Detection* (2004), section 5.1.5, with an
+    exact rational fallback for poorly conditioned triangles.
     """
     ab = b - a
     ac = c - a
     ap = p - a
+    bc = c - b
+    edge_scale = max(
+        float(np.dot(ab, ab)), float(np.dot(ac, ac)), float(np.dot(bc, bc))
+    )
+    normal_scale = float(np.linalg.norm(np.cross(ab, ac)))
+    if 0.0 < normal_scale <= 1e-6 * edge_scale:
+        return _exact_point_triangle_closest(p, a, b, c)
 
     d1 = float(np.dot(ab, ap))
     d2 = float(np.dot(ac, ap))
@@ -145,10 +221,6 @@ def ray_triangle_intersect(
     return t
 
 
-def _interval_overlap(a0: float, a1: float, b0: float, b1: float) -> bool:
-    return a0 <= b1 and b0 <= a1
-
-
 def _tri_tri_coplanar(
     a: Vector3, b: Vector3, c: Vector3, d: Vector3, e: Vector3, f: Vector3
 ) -> bool:
@@ -164,34 +236,69 @@ def _tri_tri_coplanar(
             return (float(p[0]), float(p[2]))
         return (float(p[0]), float(p[1]))
 
-    n = np.cross(b - a, c - a)
-    axis = int(np.argmax(np.abs(n)))
+    normal = _exact_normal(a, b, c)
+    axis = max(range(3), key=lambda index: abs(normal[index]))
 
     A = (project(a, axis), project(b, axis), project(c, axis))
     B = (project(d, axis), project(e, axis), project(f, axis))
 
+    def orientation_sign(a, b, c) -> int:
+        term1 = (b[0] - a[0]) * (c[1] - a[1])
+        term2 = (b[1] - a[1]) * (c[0] - a[0])
+        value = term1 - term2
+        error_bound = 16.0 * float(np.finfo(np.float64).eps) * (
+            abs(term1) + abs(term2)
+        )
+        if abs(value) > error_bound:
+            return 1 if value > 0.0 else -1
+        av = [Fraction(float(value)) for value in a]
+        bv = [Fraction(float(value)) for value in b]
+        cv = [Fraction(float(value)) for value in c]
+        exact = (bv[0] - av[0]) * (cv[1] - av[1]) - (bv[1] - av[1]) * (
+            cv[0] - av[0]
+        )
+        if exact > 0:
+            return 1
+        if exact < 0:
+            return -1
+        return 0
+
     def point_in_tri(p: Tuple[float, float], tri) -> bool:
-        (ax, ay), (bx, by), (cx, cy) = tri
-        s0 = (cx - ax) * (p[1] - ay) - (cy - ay) * (p[0] - ax)
-        s1 = (ax - bx) * (p[1] - by) - (ay - by) * (p[0] - bx)
-        s2 = (bx - cx) * (p[1] - cy) - (by - cy) * (p[0] - cx)
+        a0, b0, c0 = tri
+        s0 = orientation_sign(a0, c0, p)
+        s1 = orientation_sign(b0, a0, p)
+        s2 = orientation_sign(c0, b0, p)
         return (s0 >= 0 and s1 >= 0 and s2 >= 0) or (s0 <= 0 and s1 <= 0 and s2 <= 0)
 
     def seg_intersect(p0, p1, q0, q1) -> bool:
-        d1x = p1[0] - p0[0]
-        d1y = p1[1] - p0[1]
-        d2x = q1[0] - q0[0]
-        d2y = q1[1] - q0[1]
-        denom = d1x * d2y - d1y * d2x
-        # Relative parallelism guard: scale-invariant (an absolute guard
-        # would disable the test on small meshes).
-        if abs(denom) <= 1e-12 * float(np.hypot(d1x, d1y)) * float(np.hypot(d2x, d2y)):
+        if (
+            max(p0[0], p1[0]) < min(q0[0], q1[0])
+            or max(q0[0], q1[0]) < min(p0[0], p1[0])
+            or max(p0[1], p1[1]) < min(q0[1], q1[1])
+            or max(q0[1], q1[1]) < min(p0[1], p1[1])
+        ):
             return False
-        ex = q0[0] - p0[0]
-        ey = q0[1] - p0[1]
-        t = (ex * d2y - ey * d2x) / denom
-        s = (ex * d1y - ey * d1x) / denom
-        return 0.0 <= t <= 1.0 and 0.0 <= s <= 1.0
+
+        def on_segment(a, b, p) -> bool:
+            return (
+                min(a[0], b[0]) <= p[0] <= max(a[0], b[0])
+                and min(a[1], b[1]) <= p[1] <= max(a[1], b[1])
+            )
+
+        o1 = orientation_sign(p0, p1, q0)
+        o2 = orientation_sign(p0, p1, q1)
+        o3 = orientation_sign(q0, q1, p0)
+        o4 = orientation_sign(q0, q1, p1)
+        if ((o1 > 0 and o2 < 0) or (o1 < 0 and o2 > 0)) and (
+            (o3 > 0 and o4 < 0) or (o3 < 0 and o4 > 0)
+        ):
+            return True
+        return (
+            (o1 == 0 and on_segment(p0, p1, q0))
+            or (o2 == 0 and on_segment(p0, p1, q1))
+            or (o3 == 0 and on_segment(q0, q1, p0))
+            or (o4 == 0 and on_segment(q0, q1, p1))
+        )
 
     for i in range(3):
         for j in range(3):
@@ -203,89 +310,158 @@ def _tri_tri_coplanar(
     return False
 
 
+def _same_side(distances) -> bool:
+    return all(value > 0 for value in distances) or all(
+        value < 0 for value in distances
+    )
+
+
+def _plane_distances(normal, origin, points) -> List[float]:
+    return [float(np.dot(normal, point - origin)) for point in points]
+
+
+def _normal_error_bound(a, b, c) -> np.ndarray:
+    ab = b - a
+    ac = c - a
+    eps = float(np.finfo(np.float64).eps)
+    ab_error = 2.0 * eps * (np.abs(a) + np.abs(b))
+    ac_error = 2.0 * eps * (np.abs(a) + np.abs(c))
+    errors = []
+    for first, second in ((1, 2), (2, 0), (0, 1)):
+        p, q = ab[first], ac[second]
+        r, s = ab[second], ac[first]
+        pq_error = (
+            abs(q) * ab_error[first]
+            + abs(p) * ac_error[second]
+            + ab_error[first] * ac_error[second]
+            + eps * abs(p * q)
+        )
+        rs_error = (
+            abs(s) * ab_error[second]
+            + abs(r) * ac_error[first]
+            + ab_error[second] * ac_error[first]
+            + eps * abs(r * s)
+        )
+        errors.append(64.0 * (pq_error + rs_error))
+    return np.asarray(errors, dtype=np.float64)
+
+
+def _plane_side_unreliable(
+    normal, normal_error, origin, points, distances
+) -> bool:
+    error_factor = 64.0 * float(np.finfo(np.float64).eps)
+    for point, distance in zip(points, distances):
+        offset = point - origin
+        scale = float(np.sum(np.abs(normal * offset)))
+        normal_uncertainty = float(np.sum(normal_error * np.abs(offset)))
+        if abs(distance) <= error_factor * scale + normal_uncertainty:
+            return True
+    return False
+
+
+def _exact_plane_distances(a, b, c, points) -> List[Fraction]:
+    av = [Fraction(float(value)) for value in a]
+    bv = [Fraction(float(value)) for value in b]
+    cv = [Fraction(float(value)) for value in c]
+    ab = [bv[index] - av[index] for index in range(3)]
+    ac = [cv[index] - av[index] for index in range(3)]
+    normal = [
+        ab[1] * ac[2] - ab[2] * ac[1],
+        ab[2] * ac[0] - ab[0] * ac[2],
+        ab[0] * ac[1] - ab[1] * ac[0],
+    ]
+    distances = []
+    for point in points:
+        pv = [Fraction(float(value)) for value in point]
+        offset = [pv[index] - av[index] for index in range(3)]
+        distances.append(sum(normal[index] * offset[index] for index in range(3)))
+    return distances
+
+
+def _exact_normal(a, b, c) -> List[Fraction]:
+    av = [Fraction(float(value)) for value in a]
+    bv = [Fraction(float(value)) for value in b]
+    cv = [Fraction(float(value)) for value in c]
+    ab = [bv[index] - av[index] for index in range(3)]
+    ac = [cv[index] - av[index] for index in range(3)]
+    return [
+        ab[1] * ac[2] - ab[2] * ac[1],
+        ab[2] * ac[0] - ab[0] * ac[2],
+        ab[0] * ac[1] - ab[1] * ac[0],
+    ]
+
+
+def _exact_tri_tri_intersect(a, b, c, d, e, f) -> bool:
+    first = (a, b, c)
+    second = (d, e, f)
+    du = _exact_plane_distances(a, b, c, second)
+    dv = _exact_plane_distances(d, e, f, first)
+    if _same_side(du) or _same_side(dv):
+        return False
+    if all(value == 0 for value in du) or all(value == 0 for value in dv):
+        return _tri_tri_coplanar(a, b, c, d, e, f)
+
+    n1 = _exact_normal(a, b, c)
+    n2 = _exact_normal(d, e, f)
+    direction = [
+        n1[1] * n2[2] - n1[2] * n2[1],
+        n1[2] * n2[0] - n1[0] * n2[2],
+        n1[0] * n2[1] - n1[1] * n2[0],
+    ]
+    axis = max(range(3), key=lambda index: abs(direction[index]))
+
+    def interval(vertices, distances):
+        values = []
+        for first_index, second_index in ((0, 1), (1, 2), (2, 0)):
+            w0 = distances[first_index]
+            w1 = distances[second_index]
+            p0 = Fraction(float(vertices[first_index][axis]))
+            p1 = Fraction(float(vertices[second_index][axis]))
+            if w0 == 0:
+                values.append(p0)
+            if (w0 < 0 and w1 > 0) or (w0 > 0 and w1 < 0):
+                values.append(p0 + (p1 - p0) * (-w0) / (w1 - w0))
+            if w1 == 0:
+                values.append(p1)
+        if not values:
+            return None
+        return min(values), max(values)
+
+    first_interval = interval(first, dv)
+    second_interval = interval(second, du)
+    if first_interval is None or second_interval is None:
+        return False
+    return max(first_interval[0], second_interval[0]) <= min(
+        first_interval[1], second_interval[1]
+    )
+
+
 def tri_tri_intersect(
     a: Vector3, b: Vector3, c: Vector3, d: Vector3, e: Vector3, f: Vector3
 ) -> bool:
     """Exact triangle-triangle intersection test (Möller 1997).
 
     Returns ``True`` if the two closed triangles share any point, including
-    coplanar overlap and touching at an edge or vertex. Computed in float64
-    with no epsilon except for the degenerate-normal guard.
+    coplanar overlap and touching at an edge or vertex. Reliable float64
+    same-side tests provide a fast rejection; every remaining pair uses exact
+    rational plane and interval predicates with no intersection epsilon.
     """
-    # Plane equation of triangle 1 (a, b, c).
+    first = (a, b, c)
+    second = (d, e, f)
     n1 = np.cross(b - a, c - a)
-    d1 = -float(np.dot(n1, a))
-    du0 = float(np.dot(n1, d)) + d1
-    du1 = float(np.dot(n1, e)) + d1
-    du2 = float(np.dot(n1, f)) + d1
-    du0du1 = du0 * du1
-    du0du2 = du0 * du2
-    if du0du1 > 0.0 and du0du2 > 0.0:
-        return False
-
-    # Plane equation of triangle 2 (d, e, f).
     n2 = np.cross(e - d, f - d)
-    d2 = -float(np.dot(n2, d))
-    dv0 = float(np.dot(n2, a)) + d2
-    dv1 = float(np.dot(n2, b)) + d2
-    dv2 = float(np.dot(n2, c)) + d2
-    dv0dv1 = dv0 * dv1
-    dv0dv2 = dv0 * dv2
-    if dv0dv1 > 0.0 and dv0dv2 > 0.0:
+    n1_error = _normal_error_bound(a, b, c)
+    n2_error = _normal_error_bound(d, e, f)
+    du = _plane_distances(n1, a, second)
+    dv = _plane_distances(n2, d, first)
+    unreliable = _plane_side_unreliable(
+        n1, n1_error, a, second, du
+    ) or _plane_side_unreliable(n2, n2_error, d, first, dv)
+    if unreliable:
+        return _exact_tri_tri_intersect(a, b, c, d, e, f)
+    if _same_side(du) or _same_side(dv):
         return False
-
-    # Direction of the intersection line.
-    ddir = np.cross(n1, n2)
-    index = int(np.argmax(np.abs(ddir)))
-
-    vp0 = float(a[index])
-    vp1 = float(b[index])
-    vp2 = float(c[index])
-    up0 = float(d[index])
-    up1 = float(e[index])
-    up2 = float(f[index])
-
-    def compute_intervals(
-        vv0: float,
-        vv1: float,
-        vv2: float,
-        w0: float,
-        w1: float,
-        w2: float,
-        w0w1: float,
-        w0w2: float,
-    ):
-        # w0, w1, w2 are the signed plane distances for this triangle;
-        # vv0..vv2 are the projections onto the largest axis of the line.
-        if w0w1 > 0.0:
-            # w0, w1 on the same side; w2 on the other side or on the plane.
-            isect1 = vv2 + (vv0 - vv2) * w2 / (w2 - w0)
-            isect2 = vv2 + (vv1 - vv2) * w2 / (w2 - w1)
-        elif w0w2 > 0.0:
-            isect1 = vv1 + (vv0 - vv1) * w1 / (w1 - w0)
-            isect2 = vv1 + (vv2 - vv1) * w1 / (w1 - w2)
-        elif (w1 * w2 > 0.0) or (w0 != 0.0):
-            isect1 = vv0 + (vv1 - vv0) * w0 / (w0 - w1)
-            isect2 = vv0 + (vv2 - vv0) * w0 / (w0 - w2)
-        elif w1 != 0.0:
-            isect1 = vv1 + (vv0 - vv1) * w1 / (w1 - w0)
-            isect2 = vv1 + (vv2 - vv1) * w1 / (w1 - w2)
-        elif w2 != 0.0:
-            isect1 = vv2 + (vv0 - vv2) * w2 / (w2 - w0)
-            isect2 = vv2 + (vv1 - vv2) * w2 / (w2 - w1)
-        else:
-            # Triangles are coplanar.
-            return None
-        return (min(isect1, isect2), max(isect1, isect2))
-
-    iv1 = compute_intervals(vp0, vp1, vp2, dv0, dv1, dv2, dv0dv1, dv0dv2)
-    if iv1 is None:
-        return _tri_tri_coplanar(a, b, c, d, e, f)
-    iv2 = compute_intervals(up0, up1, up2, du0, du1, du2, du0du1, du0du2)
-    if iv2 is None:
-        return _tri_tri_coplanar(a, b, c, d, e, f)
-
-    return _interval_overlap(iv1[0], iv1[1], iv2[0], iv2[1])
+    return _exact_tri_tri_intersect(a, b, c, d, e, f)
 
 
 def segment_triangle_intersect(
@@ -337,22 +513,25 @@ def _coplanar_overlap_area(
 
     Projects onto the axis-aligned plane that maximises the triangle area,
     clips triangle ``abc`` against the half-planes of ``def``
-    (Sutherland-Hodgman), and returns the shoelace area of the overlap
-    polygon. The shared simplex (vertex or edge) has zero area, so any
+    (Sutherland-Hodgman) in exact rational arithmetic, and returns the exact
+    shoelace area of the overlap polygon. The shared simplex has zero area, so any
     positive overlap is intersection beyond it.
     """
-    n = np.cross(b - a, c - a)
-    axis = int(np.argmax(np.abs(n)))
+    normal = _exact_normal(a, b, c)
+    axis = max(range(3), key=lambda index: abs(normal[index]))
     ax = [i for i in range(3) if i != axis]
 
-    def proj(p: Vector3) -> Tuple[float, float]:
-        return (float(p[ax[0]]), float(p[ax[1]]))
+    def proj(p: Vector3) -> Tuple[Fraction, Fraction]:
+        return (Fraction(float(p[ax[0]])), Fraction(float(p[ax[1]])))
 
     A = [proj(a), proj(b), proj(c)]
     B = [proj(d), proj(e), proj(f)]
+    origin = A[0]
+    A = [(point[0] - origin[0], point[1] - origin[1]) for point in A]
+    B = [(point[0] - origin[0], point[1] - origin[1]) for point in B]
 
     def signed_area(poly) -> float:
-        return 0.5 * sum(
+        return Fraction(1, 2) * sum(
             poly[i][0] * poly[(i + 1) % len(poly)][1]
             - poly[(i + 1) % len(poly)][0] * poly[i][1]
             for i in range(len(poly))
@@ -384,8 +563,185 @@ def _coplanar_overlap_area(
     for i in range(3):
         poly = clip(poly, B[i], B[(i + 1) % 3])
         if len(poly) < 3:
-            return 0.0
+            return Fraction(0)
     return abs(signed_area(poly))
+
+
+def _exact_segment_triangle_beyond_shared(p0, p1, a, b, c, shared_vertex) -> bool:
+    points = [
+        [Fraction(float(value)) for value in point]
+        for point in (p0, p1, a, b, c, shared_vertex)
+    ]
+    p0v, p1v, av, bv, cv, shared = points
+
+    def subtract(first, second):
+        return [first[index] - second[index] for index in range(3)]
+
+    def dot(first, second):
+        return sum(first[index] * second[index] for index in range(3))
+
+    def cross(first, second):
+        return [
+            first[1] * second[2] - first[2] * second[1],
+            first[2] * second[0] - first[0] * second[2],
+            first[0] * second[1] - first[1] * second[0],
+        ]
+
+    direction = subtract(p1v, p0v)
+    ab = subtract(bv, av)
+    ac = subtract(cv, av)
+    pvec = cross(direction, ac)
+    determinant = dot(ab, pvec)
+    if determinant != 0:
+        tvec = subtract(p0v, av)
+        u = dot(tvec, pvec) / determinant
+        qvec = cross(tvec, ab)
+        v = dot(direction, qvec) / determinant
+        t = dot(ac, qvec) / determinant
+        if 0 <= t <= 1 and 0 <= u <= 1 and v >= 0 and u + v <= 1:
+            hit = [p0v[index] + t * direction[index] for index in range(3)]
+            return hit != shared
+        return False
+
+    normal = cross(ab, ac)
+    if dot(normal, subtract(p0v, av)) != 0 or dot(normal, subtract(p1v, av)) != 0:
+        return False
+    axis = max(range(3), key=lambda index: abs(normal[index]))
+    axes = [index for index in range(3) if index != axis]
+
+    def project(point):
+        return (point[axes[0]], point[axes[1]])
+
+    segment = (project(p0v), project(p1v))
+    triangle = (project(av), project(bv), project(cv))
+    shared_2d = project(shared)
+
+    def orientation(first, second, third):
+        return (second[0] - first[0]) * (third[1] - first[1]) - (
+            second[1] - first[1]
+        ) * (third[0] - first[0])
+
+    def point_in_triangle(point):
+        signs = [
+            orientation(triangle[index], triangle[(index + 1) % 3], point)
+            for index in range(3)
+        ]
+        return all(value >= 0 for value in signs) or all(value <= 0 for value in signs)
+
+    for point in segment:
+        if point != shared_2d and point_in_triangle(point):
+            return True
+
+    def on_segment(first, second, point):
+        return (
+            orientation(first, second, point) == 0
+            and min(first[0], second[0]) <= point[0] <= max(first[0], second[0])
+            and min(first[1], second[1]) <= point[1] <= max(first[1], second[1])
+        )
+
+    for index in range(3):
+        q0 = triangle[index]
+        q1 = triangle[(index + 1) % 3]
+        p0_2d, p1_2d = segment
+        first_direction = (p1_2d[0] - p0_2d[0], p1_2d[1] - p0_2d[1])
+        second_direction = (q1[0] - q0[0], q1[1] - q0[1])
+        denominator = (
+            first_direction[0] * second_direction[1]
+            - first_direction[1] * second_direction[0]
+        )
+        if denominator != 0:
+            offset = (q0[0] - p0_2d[0], q0[1] - p0_2d[1])
+            t = (
+                offset[0] * second_direction[1]
+                - offset[1] * second_direction[0]
+            ) / denominator
+            u = (
+                offset[0] * first_direction[1]
+                - offset[1] * first_direction[0]
+            ) / denominator
+            if 0 <= t <= 1 and 0 <= u <= 1:
+                hit = (
+                    p0_2d[0] + t * first_direction[0],
+                    p0_2d[1] + t * first_direction[1],
+                )
+                if hit != shared_2d:
+                    return True
+        else:
+            for point in segment:
+                if point != shared_2d and on_segment(q0, q1, point):
+                    return True
+            for point in (q0, q1):
+                if point != shared_2d and on_segment(p0_2d, p1_2d, point):
+                    return True
+    return False
+
+
+def _coplanar_overlap_beyond_shared_vertex(
+    a, b, c, d, e, f, shared_vertex
+) -> bool:
+    normal = _exact_normal(a, b, c)
+    axis = max(range(3), key=lambda index: abs(normal[index]))
+    axes = [index for index in range(3) if index != axis]
+
+    def project(point):
+        return (
+            Fraction(float(point[axes[0]])),
+            Fraction(float(point[axes[1]])),
+        )
+
+    first = (project(a), project(b), project(c))
+    second = (project(d), project(e), project(f))
+    shared = project(shared_vertex)
+
+    def orientation(p0, p1, p2):
+        return (p1[0] - p0[0]) * (p2[1] - p0[1]) - (p1[1] - p0[1]) * (
+            p2[0] - p0[0]
+        )
+
+    def on_segment(p0, p1, point):
+        return (
+            orientation(p0, p1, point) == 0
+            and min(p0[0], p1[0]) <= point[0] <= max(p0[0], p1[0])
+            and min(p0[1], p1[1]) <= point[1] <= max(p0[1], p1[1])
+        )
+
+    for first_index in range(3):
+        p0 = first[first_index]
+        p1 = first[(first_index + 1) % 3]
+        for second_index in range(3):
+            q0 = second[second_index]
+            q1 = second[(second_index + 1) % 3]
+            first_direction = (p1[0] - p0[0], p1[1] - p0[1])
+            second_direction = (q1[0] - q0[0], q1[1] - q0[1])
+            denominator = (
+                first_direction[0] * second_direction[1]
+                - first_direction[1] * second_direction[0]
+            )
+            if denominator != 0:
+                offset = (q0[0] - p0[0], q0[1] - p0[1])
+                t = (
+                    offset[0] * second_direction[1]
+                    - offset[1] * second_direction[0]
+                ) / denominator
+                u = (
+                    offset[0] * first_direction[1]
+                    - offset[1] * first_direction[0]
+                ) / denominator
+                if 0 <= t <= 1 and 0 <= u <= 1:
+                    point = (
+                        p0[0] + t * first_direction[0],
+                        p0[1] + t * first_direction[1],
+                    )
+                    if point != shared:
+                        return True
+            else:
+                for point in (p0, p1):
+                    if point != shared and on_segment(q0, q1, point):
+                        return True
+                for point in (q0, q1):
+                    if point != shared and on_segment(p0, p1, point):
+                        return True
+    return False
 
 
 def adjacent_tri_tri_improper(
@@ -404,8 +760,8 @@ def adjacent_tri_tri_improper(
     simplex** (the shared vertex or edge). Sharing a simplex is not by itself
     an intersection: valid manifold neighbours touch exactly there.
 
-    * Coplanar pair: improper iff the 2D overlap has positive area (the
-      shared simplex has zero area).
+    * Coplanar pair: improper iff the 2D overlap has positive area or, for a
+      shared vertex, includes a segment beyond that vertex.
     * Non-coplanar pair sharing an edge: the intersection lies on the line of
       the shared edge, and each triangle meets that line exactly in the shared
       edge — always proper.
@@ -414,11 +770,25 @@ def adjacent_tri_tri_improper(
       vertex (the far endpoint of any intersection segment beyond the vertex
       lies on such an edge).
 
-    Numerical contract: coplanarity is decided at relative ``sin <= 1e-12``
-    and segment piercings below relative ``1e-12`` transversality are treated
-    as touching — below float64 reliability such configurations are
-    indistinguishable from contact at the shared simplex.
+    Numerical contract: exact coplanarity is decided by exact plane distances;
+    near-coplanarity uses relative ``sin <= 1e-12``. Non-coplanar segment
+    piercings use exact rational arithmetic.
     """
+    if all(
+        value == 0 for value in _exact_plane_distances(a, b, c, (d, e, f))
+    ):
+        area = _coplanar_overlap_area(a, b, c, d, e, f)
+        if area > 0.0:
+            return True
+        return bool(
+            n_shared == 1
+            and shared_vertex is not None
+            and _coplanar_overlap_beyond_shared_vertex(
+                a, b, c, d, e, f, shared_vertex
+            )
+        )
+    if n_shared >= 2:
+        return False
     n1 = np.cross(b - a, c - a)
     n2 = np.cross(e - d, f - d)
     l1 = float(np.linalg.norm(n1))
@@ -426,21 +796,17 @@ def adjacent_tri_tri_improper(
     sin_angle = float(np.linalg.norm(np.cross(n1, n2))) / (l1 * l2)
     if sin_angle <= 1e-12:
         area = _coplanar_overlap_area(a, b, c, d, e, f)
-        return area > 1e-12 * 0.5 * max(l1, l2)
-    if n_shared >= 2:
-        return False
-    scale = float(np.sqrt(max(l1, l2)))
-    tol = 1e-9 * scale
+        if area > 1e-12 * 0.5 * max(l1, l2):
+            return True
     # The common line cuts each triangle in a segment starting at the
     # shared vertex. Any overlap ends on at least one opposite edge.
-    # Testing incident edges can turn roundoff at their known endpoint
-    # into a false piercing when they are nearly parallel to the plane.
     first = (a, b, c)
     second = (d, e, f)
     for triangle, other in ((first, second), (second, first)):
         p0, p1 = (v for v in triangle if not np.array_equal(v, shared_vertex))
-        hit = segment_triangle_intersect(p0, p1, *other)
-        if hit is not None and float(np.linalg.norm(hit - shared_vertex)) > tol:
+        if _exact_segment_triangle_beyond_shared(
+            p0, p1, *other, shared_vertex
+        ):
             return True
     return False
 
@@ -519,6 +885,39 @@ class BVH:
                     visit(node.left)
 
         visit(self.root)
+        extent = self.root.hi - self.root.lo
+        mesh_scale = float(np.dot(extent, extent))
+        if best_fi >= 0 and best_d2 <= 1e-6 * mesh_scale:
+            a = self.vertices[self.faces[best_fi, 0]]
+            b = self.vertices[self.faces[best_fi, 1]]
+            c = self.vertices[self.faces[best_fi, 2]]
+            best_q, best_d2 = _exact_point_triangle_closest(p, a, b, c)
+
+            def visit_exact(node: Optional[BVHNode]) -> None:
+                nonlocal best_fi, best_d2, best_q
+                if node is None or _aabb_sq_distance(p, node.lo, node.hi) > best_d2:
+                    return
+                if node.triangles is not None:
+                    for t in node.triangles:
+                        a = self.vertices[self.faces[t, 0]]
+                        b = self.vertices[self.faces[t, 1]]
+                        c = self.vertices[self.faces[t, 2]]
+                        q, dist2 = _exact_point_triangle_closest(p, a, b, c)
+                        if dist2 < best_d2:
+                            best_fi = t
+                            best_d2 = dist2
+                            best_q = q
+                    return
+                dl = _aabb_sq_distance(p, node.left.lo, node.left.hi)
+                dr = _aabb_sq_distance(p, node.right.lo, node.right.hi)
+                if dl <= dr:
+                    visit_exact(node.left)
+                    visit_exact(node.right)
+                else:
+                    visit_exact(node.right)
+                    visit_exact(node.left)
+
+            visit_exact(self.root)
         return best_fi, float(best_d2), best_q
 
     def ray_crossings(self, origin: Vector3, direction: Vector3) -> List[float]:

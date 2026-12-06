@@ -16,8 +16,8 @@
   <a href="ADR.md">ADR</a>
 </p>
 
-Fit and inspect synthetic 3D garments with a deterministic signed-distance
-gauge.
+Fit and inspect synthetic or external 3D garments with a deterministic
+signed-distance gauge.
 
 Button Studio answers one question reproducibly: **does a given garment fit a
 given body, and by how much?** "Fit" is a pure geometry measurement — the
@@ -33,7 +33,7 @@ same numbers on any machine.
 
 ## Status
 
-The Python library measures signed distance from a synthetic mannequin. The CLI inspects a garment and exports a clearance report and a colour-coded GLB.
+The Python library measures signed distance from a synthetic mannequin or an external closed body mesh. The CLI inspects garments and exports clearance reports and colour-coded GLBs with numerical extras.
 
 <p align="center">
   <img src="assets/button-studio-3d.png" alt="Three-panel 3D WebGL render from button_studio: watertight 2,306-vertex synthetic mannequin with height-band regions (hem, hip, waist, bust, neck), +12 mm normal-offset ease shell with SDF contour rings, and verified SignedDistanceField query vectors showing +162.66 mm ease at [0, 1.15, 0.30] and -116.47 mm interior penetration at [0, 0.90, 0.00]" width="840">
@@ -58,7 +58,9 @@ A real, runnable **dress-and-inspect** pipeline:
    * **Collision guarantees** (exact, sampling-independent):
      `body_garment_intersecting_triangles` and
      `garment_self_intersecting_triangles` (Möller 1997 triangle-triangle
-     intersection, float64; adjacent pairs are tested for intersection
+     intersection, reliable float64 same-side culling followed by exact
+     rational predicates; adjacent
+     pairs are tested for intersection
      *beyond* their shared vertex/edge, not exempted).
    * **Sampled measurements**: signed clearance at garment vertices **plus**
      per-face centroids, reported as `min/p5/p50/p95/max` and region-masked.
@@ -68,6 +70,8 @@ A real, runnable **dress-and-inspect** pipeline:
 5. **Export** — a binary glTF 2.0 (`.glb`) with a `COLOR_0` clearance map
    (blue = ease, white = contact, red = penetration) on the garment, plus a
    machine- and human-readable `report.json` with a deterministic digest.
+   External inspection also stores unsaturated vertex clearances, region
+   definitions, and region metrics in `extras.button_studio`.
 6. **Assert** — a reproducibility contract (the digest is stable across runs
    and platforms; a frozen expected digest is asserted in the tests).
 
@@ -135,6 +139,73 @@ button-studio dress-and-inspect --ease-mm -5   --out out-penetrate
 > design, a "fit" requires strictly positive ease. A penetrating placement
 > fails the `min_clearance` gate and exits non-zero.
 
+## External mesh inspection
+
+`inspect-meshes` accepts an external watertight body and an open or closed
+garment. Units and up-axis are mandatory; geometry is normalized once to
+metres, Y-up, +Z-front. The Z-up conversion `(x,y,z) -> (x,z,-y)` has
+determinant `+1` and never reverses face winding; Z-up input facing `-Y`
+therefore faces `+Z` after normalization.
+
+This repository includes an analytical MM/Z-up example: a 2 m closed box and a
+concentric 2.02 m garment box. Each garment corner is 10 mm beyond the body on
+all three axes, so its Euclidean vertex clearance is `sqrt(3) × 10 =
+17.320508… mm`; the surfaces do not intersect.
+
+```bash
+button-studio inspect-meshes \
+  --body examples/external_body_box_mm_zup.obj \
+  --garment examples/external_garment_box_10mm_mm_zup.obj \
+  --unit mm --up-axis z \
+  --regions examples/external_regions.json \
+  --out-report out/external-report.json \
+  --out-glb out/external-fit.glb
+```
+
+Expected summary:
+
+```
+verdict: PASS
+vertex clearance (mm): min=17.3205 median=17.3205 p05=17.3205 p95=17.3205
+surface intersections: 0 triangle pair(s), 0 garment triangle(s)
+```
+
+The report keeps two independent signals:
+
+* `vertex_clearance`: vertex-only signed-distance statistics (`min_mm`,
+  `median_mm`, `p05_mm`, `p95_mm`, `max_mm`) and penetrating vertex
+  indices/counts. `measurement_conventions` records the gate version and
+  contact tolerance.
+* `surface_intersections`: exact whole-triangle body/garment intersections.
+  This catches a triangle whose interior pierces the body even when all three
+  vertices have positive clearance.
+
+An optional region file selects garment vertices by zero-based
+`vertex_indices`, an inclusive canonical `y_band_m`, or inclusive canonical
+`bounds_m`. Region coordinates always use normalized metres and Y-up. For
+example:
+
+```json
+{
+  "regions": [
+    {"name": "chest", "y_band_m": [1.1, 1.3]},
+    {"name": "shoulder", "bounds_m": [[-0.2, 1.3, -0.1], [0.2, 1.6, 0.1]]},
+    {"name": "waist", "vertex_indices": [0, 1, 2]}
+  ]
+}
+```
+
+Each region reports the same distance fields plus
+`penetration_vertex_count` and `surface_intersection_count`. Regions are
+independent selectors and may overlap. An intersecting triangle belongs to a
+region when at least one of its vertices is a member. Empty regions have null
+distance statistics.
+
+`COLOR_0` is only a visual aid and saturates at ±20 mm. Read
+`extras.button_studio.vertex_clearance_mm` and
+`extras.button_studio.regions` from the garment GLB mesh for numerical values;
+these extras retain values beyond the colour limit.
+
 ## Python API
 
 ```python
@@ -170,6 +241,11 @@ print(sdf.signed_distance([0.0, 0.9, 0.0]).distance)     # -0.11647... (metres)
 button-studio dress-and-inspect [--out DIR] [--ease-mm MM]
                                 [--y-min-mm MM] [--y-max-mm MM]
                                 [--face-samples {centroid,none}] [--body mannequin]
+
+button-studio inspect-meshes --body BODY.obj --garment GARMENT.obj
+                             --unit {m,cm,mm} --up-axis {y,z}
+                             [--regions regions.json]
+                             --out-report report.json [--out-glb fit.glb]
 
 button-studio validate-body <mesh.json>
 ```
@@ -208,9 +284,10 @@ The tolerances used and verified by the suite:
 | Contact classification in reports | \|sdf\| ≤ 1e-9 m snapped to 0 |
 
 The core SDF returns exactly `0` only when the query point lies on the
-surface. Exact intersection tests run in float64 with no epsilon for
-non-adjacent pairs; adjacent pairs (sharing a vertex or edge) use relative
-`1e-12` coplanarity/transversality guards — below that, configurations are
+surface. Exact intersection tests use reliable float64 same-side culling,
+then exact rational plane/interval predicates for every remaining pair; adjacent pairs
+(sharing a vertex or edge) use exact coplanar and non-coplanar predicates;
+near-coplanar adjacent pairs retain a relative `1e-12` guard for configurations
 numerically indistinguishable from touching at the shared simplex.
 
 ## Guarantees vs. sampling (read this before trusting a number)
@@ -250,7 +327,26 @@ geometry *back* rather than hashing pixels.
 * The synthetic mannequin is a stylised rigid dress form, not a body scan; it
   makes no claim about soft-tissue deformation.
 * Clearance is a *measurement over samples*; only the intersection gates are
-  exact guarantees (see above).
+  exact guarantees (see above). External `vertex_clearance` uses garment
+  vertices only and does not estimate the deepest point of a surface piercing.
+* External OBJ polygons must be convex because they are fan-triangulated.
+  Clean GLB input is limited to one mesh on an untransformed scene-root node
+  with no parent, indexed triangle primitives, finite float32 positions, and
+  integer indices in one BIN buffer; sparse accessors, required/node/primitive
+  extensions, external buffers, skins, morphs, and node/ancestor transforms
+  are rejected rather than approximated. Every vertex must be referenced by a
+  face, and output paths may not alias an input (including the region file) or
+  each other. GLB export rejects zero averaged vertex normals and triangles
+  collapsed by float32 quantization instead of emitting invalid geometry.
+* External bodies must already be closed, connected, outward-oriented,
+  non-self-intersecting 2-manifolds. The loader does not repair topology or
+  invert winding. Region selectors apply to garment vertices, not body
+  landmarks or anthropometric segmentations. Bodies and garments with split
+  vertices at UV/normal or primitive seams must be welded by the producer
+  before inspection; the loader does not weld them, and split garment seams
+  can register as surface contact. Float32 GLB rounding can exceed the 1 nm contact
+  tolerance, so near-contact classification should be checked against the
+  original higher-precision geometry.
 
 ## Design rationale
 
