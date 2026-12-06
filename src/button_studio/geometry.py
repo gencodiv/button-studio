@@ -567,6 +567,115 @@ def _coplanar_overlap_area(
     return abs(signed_area(poly))
 
 
+def _exact_segment_triangle_beyond_shared(p0, p1, a, b, c, shared_vertex) -> bool:
+    points = [
+        [Fraction(float(value)) for value in point]
+        for point in (p0, p1, a, b, c, shared_vertex)
+    ]
+    p0v, p1v, av, bv, cv, shared = points
+
+    def subtract(first, second):
+        return [first[index] - second[index] for index in range(3)]
+
+    def dot(first, second):
+        return sum(first[index] * second[index] for index in range(3))
+
+    def cross(first, second):
+        return [
+            first[1] * second[2] - first[2] * second[1],
+            first[2] * second[0] - first[0] * second[2],
+            first[0] * second[1] - first[1] * second[0],
+        ]
+
+    direction = subtract(p1v, p0v)
+    ab = subtract(bv, av)
+    ac = subtract(cv, av)
+    pvec = cross(direction, ac)
+    determinant = dot(ab, pvec)
+    if determinant != 0:
+        tvec = subtract(p0v, av)
+        u = dot(tvec, pvec) / determinant
+        qvec = cross(tvec, ab)
+        v = dot(direction, qvec) / determinant
+        t = dot(ac, qvec) / determinant
+        if 0 <= t <= 1 and 0 <= u <= 1 and v >= 0 and u + v <= 1:
+            hit = [p0v[index] + t * direction[index] for index in range(3)]
+            return hit != shared
+        return False
+
+    normal = cross(ab, ac)
+    if dot(normal, subtract(p0v, av)) != 0 or dot(normal, subtract(p1v, av)) != 0:
+        return False
+    axis = max(range(3), key=lambda index: abs(normal[index]))
+    axes = [index for index in range(3) if index != axis]
+
+    def project(point):
+        return (point[axes[0]], point[axes[1]])
+
+    segment = (project(p0v), project(p1v))
+    triangle = (project(av), project(bv), project(cv))
+    shared_2d = project(shared)
+
+    def orientation(first, second, third):
+        return (second[0] - first[0]) * (third[1] - first[1]) - (
+            second[1] - first[1]
+        ) * (third[0] - first[0])
+
+    def point_in_triangle(point):
+        signs = [
+            orientation(triangle[index], triangle[(index + 1) % 3], point)
+            for index in range(3)
+        ]
+        return all(value >= 0 for value in signs) or all(value <= 0 for value in signs)
+
+    for point in segment:
+        if point != shared_2d and point_in_triangle(point):
+            return True
+
+    def on_segment(first, second, point):
+        return (
+            orientation(first, second, point) == 0
+            and min(first[0], second[0]) <= point[0] <= max(first[0], second[0])
+            and min(first[1], second[1]) <= point[1] <= max(first[1], second[1])
+        )
+
+    for index in range(3):
+        q0 = triangle[index]
+        q1 = triangle[(index + 1) % 3]
+        p0_2d, p1_2d = segment
+        first_direction = (p1_2d[0] - p0_2d[0], p1_2d[1] - p0_2d[1])
+        second_direction = (q1[0] - q0[0], q1[1] - q0[1])
+        denominator = (
+            first_direction[0] * second_direction[1]
+            - first_direction[1] * second_direction[0]
+        )
+        if denominator != 0:
+            offset = (q0[0] - p0_2d[0], q0[1] - p0_2d[1])
+            t = (
+                offset[0] * second_direction[1]
+                - offset[1] * second_direction[0]
+            ) / denominator
+            u = (
+                offset[0] * first_direction[1]
+                - offset[1] * first_direction[0]
+            ) / denominator
+            if 0 <= t <= 1 and 0 <= u <= 1:
+                hit = (
+                    p0_2d[0] + t * first_direction[0],
+                    p0_2d[1] + t * first_direction[1],
+                )
+                if hit != shared_2d:
+                    return True
+        else:
+            for point in segment:
+                if point != shared_2d and on_segment(q0, q1, point):
+                    return True
+            for point in (q0, q1):
+                if point != shared_2d and on_segment(p0_2d, p1_2d, point):
+                    return True
+    return False
+
+
 def _coplanar_overlap_beyond_shared_vertex(
     a, b, c, d, e, f, shared_vertex
 ) -> bool:
@@ -662,10 +771,8 @@ def adjacent_tri_tri_improper(
       lies on such an edge).
 
     Numerical contract: exact coplanarity is decided by exact plane distances;
-    near-coplanarity uses relative ``sin <= 1e-12``. Segment piercings below
-    relative ``1e-12`` transversality are treated as touching — below float64
-    reliability such configurations are indistinguishable from contact at the
-    shared simplex.
+    near-coplanarity uses relative ``sin <= 1e-12``. Non-coplanar segment
+    piercings use exact rational arithmetic.
     """
     if all(
         value == 0 for value in _exact_plane_distances(a, b, c, (d, e, f))
@@ -690,18 +797,15 @@ def adjacent_tri_tri_improper(
     if sin_angle <= 1e-12:
         area = _coplanar_overlap_area(a, b, c, d, e, f)
         return area > 1e-12 * 0.5 * max(l1, l2)
-    scale = float(np.sqrt(max(l1, l2)))
-    tol = 1e-9 * scale
     # The common line cuts each triangle in a segment starting at the
     # shared vertex. Any overlap ends on at least one opposite edge.
-    # Testing incident edges can turn roundoff at their known endpoint
-    # into a false piercing when they are nearly parallel to the plane.
     first = (a, b, c)
     second = (d, e, f)
     for triangle, other in ((first, second), (second, first)):
         p0, p1 = (v for v in triangle if not np.array_equal(v, shared_vertex))
-        hit = segment_triangle_intersect(p0, p1, *other)
-        if hit is not None and float(np.linalg.norm(hit - shared_vertex)) > tol:
+        if _exact_segment_triangle_beyond_shared(
+            p0, p1, *other, shared_vertex
+        ):
             return True
     return False
 

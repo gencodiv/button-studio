@@ -1003,3 +1003,26 @@ def test_coplanar_segment_overlap_beyond_shared_vertex_is_improper():
     )
     assert result.garment_self_intersections == [(0, 1)]
     assert not result.passed
+
+
+def test_noncoplanar_segment_overlap_beyond_shared_vertex_is_improper():
+    garment = Mesh(
+        vertices=np.array(
+            [
+                [0, 0, 0],
+                [-101881342, 118576984, -369724671],
+                [-408622242, 352963590, 74228465],
+                [-510503584, 471540574, -295496206],
+                [-119517206, -147700099, -19539570],
+            ],
+            dtype=np.float64,
+        )
+        / float(2**31)
+        + [0.0, 0.0, 1.25],
+        faces=np.array([[0, 1, 2], [0, 3, 4]], dtype=np.int64),
+    )
+    result = inspect(
+        make_box((1.0, 1.0, 1.0)), garment, InspectConfig(face_sample_scheme="none")
+    )
+    assert result.garment_self_intersections == [(0, 1)]
+    assert not result.passed

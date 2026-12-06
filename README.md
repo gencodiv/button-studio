@@ -286,8 +286,8 @@ The tolerances used and verified by the suite:
 The core SDF returns exactly `0` only when the query point lies on the
 surface. Exact intersection tests use reliable float64 same-side culling,
 then exact rational plane/interval predicates for every remaining pair; adjacent pairs
-(sharing a vertex or edge) use relative
-`1e-12` coplanarity/transversality guards — below that, configurations are
+(sharing a vertex or edge) use exact coplanar and non-coplanar predicates;
+near-coplanar adjacent pairs retain a relative `1e-12` guard for configurations
 numerically indistinguishable from touching at the shared simplex.
 
 ## Guarantees vs. sampling (read this before trusting a number)

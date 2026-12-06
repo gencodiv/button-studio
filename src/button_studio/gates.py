@@ -6,8 +6,8 @@ categories that the report keeps strictly separate:
 * **Collision guarantees** — exact, independent of sampling:
   ``body_garment_intersecting_triangles`` and
   ``garment_self_intersecting_triangles`` use reliable float64 same-side
-  culling followed by exact rational triangle-triangle predicates. Adjacent
-  pairs retain their documented relative transversality guards.
+  culling followed by exact rational triangle-triangle predicates. Only
+  near-coplanar adjacent pairs retain a documented relative guard.
   They answer "does the garment cross the body surface / itself", for *any*
   point of the surface, not just sample points.
 
