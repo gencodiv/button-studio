@@ -180,11 +180,29 @@ def cmd_grade_compare(args: argparse.Namespace) -> int:
             "grade-compare needs --manifest or at least one --size"
         )
     if args.json:
-        validate_comparison_path(args.json, sizes, args.out_dir)
-    out = compare_grades(sizes, args.out_dir, write_glb=args.out_glb)
+        validate_comparison_path(
+            args.json,
+            sizes,
+            args.out_dir,
+            write_glb=args.out_glb,
+            manifest_path=args.manifest,
+        )
+    out = compare_grades(
+        sizes,
+        args.out_dir,
+        write_glb=args.out_glb,
+        manifest_path=args.manifest,
+    )
     _print_grade_summary(out, args.out_dir)
     if args.json:
-        write_comparison_report(out.report, args.json, sizes, args.out_dir)
+        write_comparison_report(
+            out.report,
+            args.json,
+            sizes,
+            args.out_dir,
+            write_glb=args.out_glb,
+            manifest_path=args.manifest,
+        )
     return 0 if out.passed else 1
 
 

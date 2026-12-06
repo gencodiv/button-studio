@@ -454,3 +454,86 @@ def test_cli_grade_compare_json_cannot_alias_input(tmp_path):
     )
     assert proc.returncode == 1
     assert "aliases" in proc.stdout
+
+
+def test_cli_grade_compare_json_cannot_alias_manifest_or_glb(tmp_path):
+    body = tmp_path / "body.obj"
+    garment = tmp_path / "garment.obj"
+    _write_box_obj(body, 1000.0)
+    _write_box_obj(garment, 1005.0)
+    manifest = tmp_path / "manifest.json"
+    manifest_text = json.dumps(
+        {
+            "schema_version": "button-studio-grade-manifest/1",
+            "unit": "mm",
+            "up_axis": "z",
+            "sizes": [{"size": "S", "body": "body.obj", "garment": "garment.obj"}],
+        }
+    )
+    manifest.write_text(manifest_text)
+    out_dir = tmp_path / "out"
+
+    # --json pointing to the manifest itself must fail without modifying it.
+    proc = _run(
+        "grade-compare",
+        "--manifest", str(manifest),
+        "--out-dir", str(out_dir),
+        "--json", str(manifest),
+    )
+    assert proc.returncode == 1
+    assert "aliases" in proc.stdout
+    assert manifest.read_text() == manifest_text
+
+    # --out-glb with --json pointing to size-S.glb must fail before writing.
+    proc2 = _run(
+        "grade-compare",
+        "--manifest", str(manifest),
+        "--out-dir", str(out_dir),
+        "--out-glb",
+        "--json", str(out_dir / "size-S.glb"),
+    )
+    assert proc2.returncode == 1
+    assert "aliases" in proc2.stdout
+    assert not (out_dir / "size-S.glb").exists()
+
+
+def test_compare_grades_rejects_cross_size_input_output_collision_before_writing(tmp_path):
+    body = tmp_path / "body.obj"
+    garment = tmp_path / "garment.obj"
+    _write_box_obj(body, 1000.0)
+    _write_box_obj(garment, 1005.0)
+    out_dir = tmp_path / "out"
+    out_dir.mkdir()
+    regions_m = out_dir / "size-S.report.json"
+    regions_text = json.dumps({"schema_version": "button-studio-regions/1", "regions": {}})
+    regions_m.write_text(regions_text)
+    sizes = [
+        GradeSize("S", str(body), str(garment), "mm", "z"),
+        GradeSize("M", str(body), str(garment), "mm", "z", regions=str(regions_m)),
+    ]
+    with pytest.raises(ValidationError, match="aliases"):
+        compare_grades(sizes, str(out_dir))
+    assert regions_m.read_text() == regions_text
+
+
+def test_load_grade_manifest_rejects_invalid_default_unit_and_non_utf8(tmp_path):
+    body = tmp_path / "body.obj"
+    garment = tmp_path / "garment.obj"
+    _write_box_obj(body, 1000.0)
+    _write_box_obj(garment, 1005.0)
+
+    # Top-level invalid default unit (including NaN) must be rejected even when
+    # every entry supplies its own unit.
+    bad_default = tmp_path / "bad_default.json"
+    bad_default.write_text(
+        '{"schema_version":"button-studio-grade-manifest/1","unit":NaN,"up_axis":"z",'
+        '"sizes":[{"size":"S","body":"body.obj","garment":"garment.obj","unit":"mm"}]}'
+    )
+    with pytest.raises(ValidationError, match="default unit"):
+        load_grade_manifest(str(bad_default))
+
+    # Non-UTF-8 manifest must raise ValidationError, not UnicodeDecodeError.
+    bad_utf8 = tmp_path / "bad_utf8.json"
+    bad_utf8.write_bytes(b"\xff\xfe\x00\x00")
+    with pytest.raises(ValidationError, match="not valid UTF-8"):
+        load_grade_manifest(str(bad_utf8))

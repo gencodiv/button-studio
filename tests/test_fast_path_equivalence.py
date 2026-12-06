@@ -1,18 +1,17 @@
-"""Fast-path filters must be exactly equivalent to the pure-exact reference.
+"""Fast-path filters must match the exact reference and unfiltered BVH.
 
 The BVH broad phase, triangle-triangle test, adjacent-pair test, and nearest
 query use conservative floating-point filters (box separation, sound
-plane-distance margins, box lower bounds) before exact rational arithmetic.
-Two contracts are verified here:
+plane-distance margins with subnormal floors, box lower bounds) before exact
+rational arithmetic. Two contracts are verified here:
 
-1. *Bit-identical preservation*: digests of nearest-query outputs,
-   intersection booleans, and full inspection results were frozen against
-   the pre-optimization implementation on deterministic random, adversarial,
-   and fixture corpora. Any change to a result — including tie-breaking —
-   breaks these tests.
+1. *Bit-identical preservation on the host CPU*: nearest-query outputs are
+   compared live against the unfiltered pre-v0.2.0 BVH traversal (avoiding
+   CPU/BLAS ISA differences in float64 reductions), while CPU-independent
+   boolean intersection corpora are pinned by frozen SHA-256 digests.
 2. *Exact equivalence*: the optimized predicates agree with the pure-exact
-   rational reference on every corpus pair, and nearest-query distances
-   equal the brute-force exact minimum.
+   rational reference on every corpus pair (including subnormal scales), and
+   nearest-query distances equal the brute-force exact minimum.
 """
 
 import hashlib
@@ -24,7 +23,9 @@ from button_studio.analytic import make_box, make_sphere
 from button_studio.body import make_mannequin
 from button_studio.geometry import (
     BVH,
+    _aabb_sq_distance,
     _exact_point_triangle_closest,
+    _exact_segment_triangle_beyond_shared,
     _exact_tri_tri_intersect,
     adjacent_tri_tri_improper,
     point_triangle_closest,
@@ -33,31 +34,82 @@ from button_studio.geometry import (
 from button_studio.inspect import InspectConfig, inspect
 from button_studio.mesh import Mesh
 
-# Frozen against the pre-optimization implementation (2026-12-06).
-NEAREST_BOX = "763afa841bef355ea094b42ad0a14f96a9f42495cdf3bd4721e1da35c42560a2"
-NEAREST_SPHERE = "87626cb1b442c7b4855fdbc1a1c8ff251bd35f1b95123e0e3e98bfeac5171fc3"
-NEAREST_TINY_BOX = "a2c6dd4806383d98a94a8a093a13e8373fc32588f856becaed440e87c768717e"
-NEAREST_MANNEQUIN = "17106a8dd38c499de552253d2a63b1f0af257149fe5889d7ccd2450164d10850"
+# CPU-independent boolean digests frozen against the pre-optimization implementation.
 TRI_TRI = "4077e3384c9d08fc5fe9e0fad5576e1ecb8effb5a431b05d489a9380a067615b"
 ADJACENT = "15cb4a12c6f51dfe90623a59dbc805fea4cb7d205d7557dd444991012bb5512a"
-INSPECT_OUTER = "de4937535c203ea3f961686a13e031a3d1bce58f5b6c313e2e84612e6c3f2b49"
-INSPECT_INNER = "938af35d9b22e14a123f7a94f85050c08973922168fa547e0aad9bad828f2f47"
-INSPECT_CONTACT = "f7233ef29c4433fb7925331421c4791c4cb52d350343c4d92ae3882dc13af9f2"
 
 
 def _h():
     return hashlib.sha256()
 
 
-def _nearest_digest(mesh, points):
-    bvh = BVH(mesh.vertices, mesh.faces)
-    acc = _h()
-    for p in points:
-        fi, d2, q = bvh.nearest(np.asarray(p, dtype=np.float64))
-        acc.update(str(fi).encode())
-        acc.update(float(d2).hex().encode())
-        acc.update(np.asarray(q, dtype=np.float64).tobytes())
-    return acc.hexdigest()
+def _unfiltered_bvh_nearest(bvh: BVH, p: np.ndarray):
+    """Pre-v0.2.0 BVH nearest traversal without per-triangle box pruning."""
+    best_fi = -1
+    best_d2 = np.inf
+    best_q = None
+
+    def visit(node):
+        nonlocal best_fi, best_d2, best_q
+        if node is None:
+            return
+        if _aabb_sq_distance(p, node.lo, node.hi) >= best_d2:
+            return
+        if node.triangles is not None:
+            for t in node.triangles:
+                a = bvh.vertices[bvh.faces[t, 0]]
+                b = bvh.vertices[bvh.faces[t, 1]]
+                c = bvh.vertices[bvh.faces[t, 2]]
+                q, dist2 = point_triangle_closest(p, a, b, c)
+                if dist2 < best_d2:
+                    best_fi = t
+                    best_d2 = dist2
+                    best_q = q
+        else:
+            dl = _aabb_sq_distance(p, node.left.lo, node.left.hi)
+            dr = _aabb_sq_distance(p, node.right.lo, node.right.hi)
+            if dl <= dr:
+                visit(node.left)
+                visit(node.right)
+            else:
+                visit(node.right)
+                visit(node.left)
+
+    visit(bvh.root)
+    extent = bvh.root.hi - bvh.root.lo
+    mesh_scale = float(np.dot(extent, extent))
+    if best_fi >= 0 and best_d2 <= 1e-6 * mesh_scale:
+        a = bvh.vertices[bvh.faces[best_fi, 0]]
+        b = bvh.vertices[bvh.faces[best_fi, 1]]
+        c = bvh.vertices[bvh.faces[best_fi, 2]]
+        best_q, best_d2 = _exact_point_triangle_closest(p, a, b, c)
+
+        def visit_exact(node):
+            nonlocal best_fi, best_d2, best_q
+            if node is None or _aabb_sq_distance(p, node.lo, node.hi) > best_d2:
+                return
+            if node.triangles is not None:
+                for t in node.triangles:
+                    a = bvh.vertices[bvh.faces[t, 0]]
+                    b = bvh.vertices[bvh.faces[t, 1]]
+                    c = bvh.vertices[bvh.faces[t, 2]]
+                    q, dist2 = _exact_point_triangle_closest(p, a, b, c)
+                    if dist2 < best_d2:
+                        best_fi = t
+                        best_d2 = dist2
+                        best_q = q
+                return
+            dl = _aabb_sq_distance(p, node.left.lo, node.left.hi)
+            dr = _aabb_sq_distance(p, node.right.lo, node.right.hi)
+            if dl <= dr:
+                visit_exact(node.left)
+                visit_exact(node.right)
+            else:
+                visit_exact(node.right)
+                visit_exact(node.left)
+
+        visit_exact(bvh.root)
+    return best_fi, float(best_d2), best_q
 
 
 def _surface_points(mesh, rng, n_far=60):
@@ -120,20 +172,27 @@ def _tri_pairs_corpus():
     return pairs
 
 
-def test_nearest_outputs_are_bit_identical_to_frozen_reference():
-    # One shared RNG consumed in fixture order, exactly as when the
-    # reference digests were frozen.
+def test_nearest_outputs_match_unfiltered_bvh_bit_for_bit():
+    """Optimized BVH.nearest matches the pre-v0.2.0 unfiltered traversal
+    bit-for-bit (face index, distance, closest point, tie-breaking) on the
+    host CPU across every corpus, independent of CPU/BLAS ISA."""
     rng = np.random.default_rng(7)
     box = make_box((0.5, 0.7, 0.9))
     fixtures = [
-        (box, 60, NEAREST_BOX),
-        (make_sphere(1.0, 24, 12), 60, NEAREST_SPHERE),
-        (Mesh(vertices=box.vertices * 1e-6, faces=box.faces, name="tiny"), 60, NEAREST_TINY_BOX),
-        (make_mannequin(), 40, NEAREST_MANNEQUIN),
+        (box, 60),
+        (make_sphere(1.0, 24, 12), 60),
+        (Mesh(vertices=box.vertices * 1e-6, faces=box.faces, name="tiny"), 60),
+        (make_mannequin(), 40),
     ]
-    for mesh, n_far, expected in fixtures:
-        digest = _nearest_digest(mesh, _surface_points(mesh, rng, n_far))
-        assert digest == expected, mesh.name
+    for mesh, n_far in fixtures:
+        bvh = BVH(mesh.vertices, mesh.faces)
+        for point in _surface_points(mesh, rng, n_far):
+            p = np.asarray(point, dtype=np.float64)
+            fi, d2, q = bvh.nearest(p)
+            ref_fi, ref_d2, ref_q = _unfiltered_bvh_nearest(bvh, p)
+            assert fi == ref_fi, (mesh.name, p, fi, ref_fi)
+            assert d2 == ref_d2, (mesh.name, p, d2, ref_d2)
+            assert np.array_equal(q, ref_q), (mesh.name, p, q, ref_q)
 
 
 def test_tri_tri_booleans_are_bit_identical_to_frozen_reference():
@@ -146,6 +205,28 @@ def test_tri_tri_booleans_are_bit_identical_to_frozen_reference():
 def test_tri_tri_fast_path_equals_pure_exact_reference():
     for pair in _tri_pairs_corpus():
         assert tri_tri_intersect(*pair) == _exact_tri_tri_intersect(*pair), pair
+
+
+def test_subnormal_coplanar_and_adjacent_triangles_match_exact_reference():
+    """Subnormal plane intermediates must fall back to exact Fraction math."""
+    # Inner triangle wholly inside a coplanar triangle at scale 2**-360.
+    s = 2.0**-360
+    a = np.array([0.0, 0.0, 0.0])
+    b = np.array([0.0, 3.0 * s, 2.0 * s])
+    c = np.array([-7.0 * s, 2.0 * s, -8.0 * s])
+    d = (b + c) / 4.0
+    e = b / 2.0 + c / 4.0
+    f = b / 4.0 + c / 2.0
+    assert _exact_tri_tri_intersect(a, b, c, d, e, f) is True
+    assert tri_tri_intersect(a, b, c, d, e, f) is True
+    assert _exact_segment_triangle_beyond_shared(d, e, a, b, c, a) is True
+
+    # Adjacent edge-sharing triangles overlapping with positive area at t = 2**-539.
+    t = 2.0**-539
+    a2 = np.array([0.0, 0.0, 0.0])
+    b2 = np.array([-7.0 * t, 5.0 * t, 3.0])
+    c2 = np.array([-t, -t, 6.0])
+    assert adjacent_tri_tri_improper(a2, b2, c2, a2, b2, b2 + c2, 2, None) is True
 
 
 def test_adjacent_booleans_are_bit_identical_to_frozen_reference():
@@ -166,26 +247,28 @@ def test_adjacent_booleans_are_bit_identical_to_frozen_reference():
 
 
 @pytest.mark.parametrize(
-    "garment_half, expected",
+    "garment_half, expected_passed, expected_intersections, expected_median_mm",
     [
-        ((0.51, 0.71, 0.91), INSPECT_OUTER),
-        ((0.49, 0.69, 0.89), INSPECT_INNER),
-        ((0.5, 0.7, 0.9), INSPECT_CONTACT),
+        ((0.51, 0.71, 0.91), True, 0, 10.0),
+        ((0.49, 0.69, 0.89), False, 0, -10.0),
+        ((0.5, 0.7, 0.9), False, 108, 0.0),
     ],
 )
-def test_inspection_results_are_bit_identical_to_frozen_reference(
-    garment_half, expected
+def test_inspection_results_match_exact_topology_and_determinism(
+    garment_half, expected_passed, expected_intersections, expected_median_mm
 ):
     body = make_box((0.5, 0.7, 0.9))
     garment = make_box(garment_half)
-    res = inspect(body, garment, InspectConfig(face_sample_scheme="centroid"))
-    acc = _h()
-    acc.update(res.sample_sdf_m.tobytes())
-    acc.update(str(res.body_garment_intersections).encode())
-    acc.update(str(res.garment_self_intersections).encode())
-    acc.update(str(res.percentiles_mm()).encode())
-    acc.update(str((res.passed, res.failing_gates)).encode())
-    assert acc.hexdigest() == expected
+    res1 = inspect(body, garment, InspectConfig(face_sample_scheme="centroid"))
+    res2 = inspect(body, garment, InspectConfig(face_sample_scheme="centroid"))
+    assert res1.passed is expected_passed
+    assert len(res1.body_garment_intersections) == expected_intersections
+    assert res1.garment_self_intersections == []
+    assert res1.percentiles_mm()["p50"] == pytest.approx(expected_median_mm, abs=1e-9)
+    # Exact same-host determinism.
+    assert np.array_equal(res1.sample_sdf_m, res2.sample_sdf_m)
+    assert res1.body_garment_intersections == res2.body_garment_intersections
+    assert res1.failing_gates == res2.failing_gates
 
 
 @pytest.mark.parametrize(

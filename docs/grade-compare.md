@@ -16,7 +16,8 @@ button-studio grade-compare \
   --out-dir out-grade \
   --json out-grade/comparison.json
 
-# From paired inputs (repeat --size; --unit and --up-axis are required):
+# From paired inputs (repeat --size; --unit and --up-axis are required;
+# splits on the first ':' after '=', so use --manifest for paths containing ':'):
 button-studio grade-compare \
   --size S=body_S.obj:garment_S.obj \
   --size M=body_M.obj:garment_M.obj \
@@ -101,10 +102,12 @@ print(out.report["deltas"])             # size-to-size deltas
 print(out.report["sizes"][0]["worst_region"])
 ```
 
-`compare_grades` writes the per-size reports and returns the comparison
-report in memory; `button_studio.grade.write_comparison_report` writes it to
-disk with the same alias protection as the other commands (the output path
-may not alias an input or a per-size report).
+`compare_grades` checks every input path (including `--manifest` and every
+size's body, garment, and regions) against every requested output path
+(per-size `.report.json`, optional `--out-glb` `.glb`, and optional `--json`
+comparison report) before writing a single file, refusing any alias with a
+typed `ValidationError`. `button_studio.grade.write_comparison_report` enforces
+the same full alias check.
 
 ## Guarantees
 

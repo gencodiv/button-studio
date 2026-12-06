@@ -1,11 +1,15 @@
 # Performance — v0.2.0 BVH and predicate fast paths
 
 v0.2.0 adds conservative floating-point fast filters in front of the exact
-rational arithmetic. **Results are unchanged bit-for-bit**: the frozen
-report digest, every existing test, and dedicated equivalence tests
-(`tests/test_fast_path_equivalence.py`) verify that the optimized paths
-produce exactly the same numbers, tie-breaking included, as the pure-exact
-reference.
+rational arithmetic. **Boolean intersection predicates agree with the exact
+rational reference**, and **nearest-query and inspection outputs match the
+pre-optimization implementation bit-for-bit on the same CPU/BLAS path**
+(verified in `tests/test_fast_path_equivalence.py`, including tie-breaking).
+Note that float64 BLAS reductions used in nearest-point arithmetic can differ
+by 1 ULP across CPU ISA paths (such as AVX2 vs AVX-512), so the test suite
+compares the optimized BVH traversal directly against the unfiltered reference
+traversal on the host CPU and freezes only CPU-independent exact boolean and
+topology results.
 
 ## What changed
 
@@ -67,13 +71,13 @@ runs.
 
 | Workload | Before | After | Speedup |
 | --- | --- | --- | --- |
-| Full test suite (`pytest -q`) | 304.84 s (146 tests) | 68.79 s (200 tests, incl. 54 new) | 4.43× |
+| Full test suite (`pytest -q`) | 304.84 s (146 tests) | 70.23 s (204 tests, incl. 58 new) | 4.34× |
 | `inspect-meshes`, 8,832-face sphere body + 10 mm offset shell (4,418 vertices each) | 58.19 s | 12.11 s | 4.81× |
 | `dress-and-inspect` default mannequin fixture (2,306-vertex body, ~7k samples) | 18.49 s | 3.55 s | 5.20× |
 | `dress-and-inspect` contact fixture (ease = 0, exact refinement at every sample) | 30.16 s | 4.82 s | 6.25× |
 
-The 54 new tests (equivalence corpora + grade-compare unit/CLI tests) add
-~10 s; the original 146 tests alone run ~5.2× faster than the v0.1.0 suite.
+The 58 new tests (equivalence corpora + grade-compare unit/CLI tests) add
+~12 s; the original 146 tests alone run ~5.2× faster than the v0.1.0 suite.
 
 The frozen mannequin digest
 `d8e6572ba4c2a07ea49a26cfe2826351d479b156b268f3a965b9ecd6774d4285`
@@ -83,20 +87,24 @@ inspection digest of the benchmark mesh pair is identical before/after
 
 ## Equivalence verification
 
-`tests/test_fast_path_equivalence.py` freezes pre-optimization behavior as
-SHA-256 digests over deterministic corpora (seeded RNG, fixed order):
+`tests/test_fast_path_equivalence.py` verifies deterministic equivalence across
+CPUs and BLAS backends:
 
 * nearest-query outputs `(face_index, dist2, closest_point)` — bit-level,
-  including tie-breaking — on a box, a 24×12 sphere, a 1e-6-scaled box, and
-  the mannequin, queried at random points, vertices, edge midpoints, face
+  including tie-breaking — compared live against the unfiltered pre-v0.2.0
+  BVH traversal on the host CPU over a box, a 24×12 sphere, a 1e-6-scaled box,
+  and the mannequin, queried at random points, vertices, edge midpoints, face
   centroids, and 1e-13/1e-12 offsets;
-* `tri_tri_intersect` booleans over all box face pairs, all sphere face
-  pairs, 1,400 seeded random pairs at scales 1e-9…1e9, slivers,
-  near-coplanar offsets, shared-vertex fans, and translated crossings;
-* `adjacent_tri_tri_improper` booleans over every adjacent pair of the box
-  and sphere fixtures;
-* full `inspect()` results (sample SDF bytes, intersection lists,
-  percentiles, gates) for outer/inner/contact box garments.
+* `tri_tri_intersect` booleans (frozen CPU-independent SHA-256 digest plus
+  live comparison against `_exact_tri_tri_intersect`) over all box face pairs,
+  all sphere face pairs, 1,400 seeded random pairs at scales 1e-9…1e9,
+  slivers, near-coplanar offsets, shared-vertex fans, translated crossings,
+  and subnormal coplanar triangles (`2**-360`);
+* `adjacent_tri_tri_improper` booleans (frozen CPU-independent SHA-256 digest
+  plus subnormal `2**-539` overlap regression) over every adjacent pair of the
+  box and sphere fixtures;
+* full `inspect()` topology, gate verdicts, analytic clearance checks, and
+  same-host byte-determinism for outer/inner/contact box garments.
 
 It also asserts the optimized predicates equal the pure-exact reference
 (`_exact_tri_tri_intersect`) on every corpus pair, that nearest-query

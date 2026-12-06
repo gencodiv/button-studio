@@ -353,10 +353,10 @@ membership, the vertex-vs-collision-gate crossing case, invalid-body rejection
 (including pinched vertex links, disconnected/nested/overlapping shells, and
 faces crossing beyond a shared vertex), determinism of the report digest
 against a frozen expected value, and GLB read-back. The v0.2.0 fast paths are
-pinned by `tests/test_fast_path_equivalence.py`: bit-identical behavior
-digests frozen against the pre-optimization implementation on random,
-adversarial, and fixture corpora, plus direct comparison with the pure-exact
-rational reference. `tests/test_grade_compare.py` covers the graded
+pinned by `tests/test_fast_path_equivalence.py`: frozen CPU-independent boolean
+digests, live bit-for-bit comparison against the unfiltered pre-v0.2.0 BVH
+nearest traversal on the host CPU, subnormal regression tests, and direct
+comparison with the pure-exact rational reference. `tests/test_grade_compare.py` covers the graded
 comparison library API, manifest validation, and CLI contract. Geometric tolerances are
 stated explicitly above and in the tests. Image hashes are deliberately
 avoided — the visual export is a vertex-coloured `.glb`, and tests read the
@@ -365,14 +365,16 @@ geometry *back* rather than hashing pixels.
 ## Performance
 
 v0.2.0 adds sound floating-point fast filters (per-triangle AABB pruning,
-exact shared-vertex acceptance, provable plane/box separation, nearest-query
-box lower bounds) in front of the exact rational predicates. Results are
-unchanged bit-for-bit — the frozen digest and dedicated equivalence tests
-verify it. Measured on CPython 3.12 / NumPy 2.x (Linux x86-64):
+exact shared-vertex acceptance, provable plane/box separation with subnormal
+floors, and nearest-query box lower bounds) in front of the exact rational
+predicates. Boolean intersection predicates match the exact rational reference,
+and nearest-query and inspection outputs match the pre-optimization pipeline
+bit-for-bit on the same CPU/BLAS path (`tests/test_fast_path_equivalence.py`).
+Measured on CPython 3.12 / NumPy 2.x (Linux x86-64):
 
 | Workload | v0.1.0 | v0.2.0 | Speedup |
 | --- | --- | --- | --- |
-| Full test suite | 304.84 s (146 tests) | 68.79 s (200 tests) | 4.43× |
+| Full test suite | 304.84 s (146 tests) | 70.23 s (204 tests) | 4.34× |
 | `inspect-meshes`, 8,832-face sphere + offset shell | 58.19 s | 12.11 s | 4.81× |
 | `dress-and-inspect` default mannequin fixture | 18.49 s | 3.55 s | 5.20× |
 | `dress-and-inspect` contact fixture (ease = 0) | 30.16 s | 4.82 s | 6.25× |

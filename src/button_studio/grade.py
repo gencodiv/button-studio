@@ -129,11 +129,13 @@ def load_grade_manifest(path: str) -> List[GradeSize]:
     defaults for entries that omit them; ``units`` is accepted as an alias of
     ``unit``. Every rejection is a typed :class:`ValidationError`.
     """
-    with open(path, "r", encoding="utf-8-sig") as handle:
-        try:
+    try:
+        with open(path, "r", encoding="utf-8-sig") as handle:
             data = json.load(handle)
-        except json.JSONDecodeError as exc:
-            raise ValidationError(f"{path}: invalid grade manifest JSON") from exc
+    except UnicodeDecodeError as exc:
+        raise ValidationError(f"{path}: grade manifest is not valid UTF-8") from exc
+    except json.JSONDecodeError as exc:
+        raise ValidationError(f"{path}: invalid grade manifest JSON") from exc
     if not isinstance(data, dict):
         raise ValidationError(f"{path}: grade manifest root must be an object")
     unknown = set(data) - _MANIFEST_KEYS
@@ -152,7 +154,11 @@ def load_grade_manifest(path: str) -> List[GradeSize]:
         raise ValidationError(f"{path}: grade manifest needs a non-empty 'sizes' list")
 
     default_unit = _unit_with_alias(data, path)
+    if default_unit is not None:
+        default_unit = _validate_unit(default_unit, f"{path}: default unit")
     default_up_axis = data.get("up_axis")
+    if default_up_axis is not None:
+        default_up_axis = _validate_up_axis(default_up_axis, f"{path}: default up_axis")
     default_regions = data.get("regions")
     if default_regions is not None and (
         not isinstance(default_regions, str) or not default_regions
@@ -348,22 +354,72 @@ def _comparison_digest(report: Dict[str, object]) -> str:
     return hashlib.sha256(encoded).hexdigest()
 
 
+def _validate_grade_paths(
+    sizes: Sequence[GradeSize],
+    out_dir: str,
+    *,
+    write_glb: bool = False,
+    comparison_path: Optional[str] = None,
+    manifest_path: Optional[str] = None,
+) -> None:
+    """Refuse any output path that aliases any input path or another output.
+
+    Checked upfront before the first file write so an invalid configuration
+    never overwrites a manifest, another size's input, or a requested output.
+    """
+    inputs: List[str] = []
+    if manifest_path is not None:
+        inputs.append(manifest_path)
+    for spec in sizes:
+        inputs.append(spec.body)
+        inputs.append(spec.garment)
+        if spec.regions is not None:
+            inputs.append(spec.regions)
+
+    outputs: List[str] = []
+    for spec in sizes:
+        outputs.append(os.path.join(out_dir, f"size-{spec.size}.report.json"))
+        if write_glb:
+            outputs.append(os.path.join(out_dir, f"size-{spec.size}.glb"))
+    if comparison_path is not None:
+        outputs.append(comparison_path)
+
+    for out_path in outputs:
+        for in_path in inputs:
+            if _paths_alias(out_path, in_path):
+                raise ValidationError(
+                    f"output path {out_path!r} aliases input path {in_path!r}"
+                )
+    for i, first in enumerate(outputs):
+        for second in outputs[i + 1 :]:
+            if _paths_alias(first, second):
+                raise ValidationError(
+                    f"output path {first!r} aliases output path {second!r}"
+                )
+
+
 def compare_grades(
     sizes: Sequence[GradeSize],
     out_dir: str,
     *,
     write_glb: bool = False,
+    manifest_path: Optional[str] = None,
 ) -> GradeComparisonOutput:
     """Inspect every size and aggregate a deterministic comparison report.
 
     Each size writes ``size-<name>.report.json`` (and optionally
     ``size-<name>.glb``) into ``out_dir`` through the unchanged external
-    inspection pipeline. The returned report carries per-size metrics and
-    gate verdicts, worst regions, consecutive size-to-size deltas, and an
-    overall pass/fail; it is not written to disk here (the caller decides).
+    inspection pipeline. All input and per-size output paths are checked for
+    collisions before the first write. The returned report carries per-size
+    metrics and gate verdicts, worst regions, consecutive size-to-size deltas,
+    and an overall pass/fail; it is not written to disk here (the caller
+    decides).
     """
     sizes = list(sizes)
     _validate_sizes(sizes)
+    _validate_grade_paths(
+        sizes, out_dir, write_glb=write_glb, manifest_path=manifest_path
+    )
     os.makedirs(out_dir, exist_ok=True)
 
     entries: List[ExternalInspectionOutput] = []
@@ -406,19 +462,21 @@ def compare_grades(
 
 
 def validate_comparison_path(
-    path: str, sizes: Sequence[GradeSize], out_dir: str
+    path: str,
+    sizes: Sequence[GradeSize],
+    out_dir: str,
+    *,
+    write_glb: bool = False,
+    manifest_path: Optional[str] = None,
 ) -> None:
-    """Refuse a comparison output path that aliases an input or per-size output."""
-    per_size_outputs = [
-        os.path.join(out_dir, f"size-{spec.size}.report.json") for spec in sizes
-    ]
-    inputs = [spec.body for spec in sizes] + [spec.garment for spec in sizes]
-    inputs += [spec.regions for spec in sizes if spec.regions]
-    for other in inputs + per_size_outputs:
-        if _paths_alias(path, other):
-            raise ValidationError(
-                f"output path {path!r} aliases input or per-size output {other!r}"
-            )
+    """Refuse a comparison output path that aliases any input or output."""
+    _validate_grade_paths(
+        sizes,
+        out_dir,
+        write_glb=write_glb,
+        comparison_path=path,
+        manifest_path=manifest_path,
+    )
 
 
 def write_comparison_report(
@@ -426,9 +484,18 @@ def write_comparison_report(
     path: str,
     sizes: Sequence[GradeSize],
     out_dir: str,
+    *,
+    write_glb: bool = False,
+    manifest_path: Optional[str] = None,
 ) -> None:
     """Write the comparison JSON with the same alias protection as the inputs."""
-    validate_comparison_path(path, sizes, out_dir)
+    validate_comparison_path(
+        path,
+        sizes,
+        out_dir,
+        write_glb=write_glb,
+        manifest_path=manifest_path,
+    )
     directory = os.path.dirname(os.path.realpath(path))
     os.makedirs(directory, exist_ok=True)
     write_report(report, path)

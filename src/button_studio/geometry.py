@@ -79,16 +79,22 @@ def _shares_vertex(a, b, c, d, e, f) -> bool:
     return bool(first.intersection((d.tobytes(), e.tobytes(), f.tobytes())))
 
 
+_SUBNORMAL_FLOOR = 64.0 * float(np.finfo(np.float64).tiny)
+
+
 def _orient2d_sign(p0, p1, p2) -> int:
     """Provable sign of a 2D orientation, or ``0`` when uncertain.
 
-    Uses the same 16-eps relative margin as the coplanar overlap test; an
-    uncertain result means the exact rational path must decide.
+    Uses the same 16-eps relative margin as the coplanar overlap test plus a
+    subnormal floor so underflowing intermediates always fall back to exact
+    rational arithmetic.
     """
     term1 = (p1[0] - p0[0]) * (p2[1] - p0[1])
     term2 = (p1[1] - p0[1]) * (p2[0] - p0[0])
     value = term1 - term2
-    bound = 16.0 * _EPS * (abs(term1) + abs(term2))
+    bound = 16.0 * _EPS * (abs(term1) + abs(term2)) + _SUBNORMAL_FLOOR
+    if not (np.isfinite(value) and np.isfinite(bound)):
+        return 0
     if value > bound:
         return 1
     if value < -bound:
@@ -498,7 +504,11 @@ def _normal_error_bound(a, b, c) -> np.ndarray:
     pq2 = abs(ac1) * ae0 + abs(ab0) * ce1 + ae0 * ce1 + eps * abs(ab0 * ac1)
     rs2 = abs(ac0) * ae1 + abs(ab1) * ce0 + ae1 * ce0 + eps * abs(ab1 * ac0)
     return np.array(
-        [64.0 * (pq0 + rs0), 64.0 * (pq1 + rs1), 64.0 * (pq2 + rs2)],
+        [
+            64.0 * (pq0 + rs0) + _SUBNORMAL_FLOOR,
+            64.0 * (pq1 + rs1) + _SUBNORMAL_FLOOR,
+            64.0 * (pq2 + rs2) + _SUBNORMAL_FLOOR,
+        ],
         dtype=np.float64,
     )
 
@@ -511,8 +521,9 @@ def _plane_side_unreliable(
     offsets = np.asarray(points, dtype=np.float64) - origin
     scale = np.sum(np.abs(normal * offsets), axis=1)
     normal_uncertainty = np.sum(normal_error * np.abs(offsets), axis=1)
-    bound = error_factor * scale + normal_uncertainty
-    return bool(np.any(np.abs(np.asarray(distances, dtype=np.float64)) <= bound))
+    bound = error_factor * scale + normal_uncertainty + _SUBNORMAL_FLOOR
+    dist = np.abs(np.asarray(distances, dtype=np.float64))
+    return bool(np.any(~np.isfinite(dist) | ~np.isfinite(bound) | (dist <= bound)))
 
 
 def _plane_distance_provably_nonzero(
@@ -521,15 +532,17 @@ def _plane_distance_provably_nonzero(
     """True if at least one plane distance is provably nonzero.
 
     Sound for proving non-coplanarity even when other points lie exactly on
-    the plane (adjacent triangles share vertices): one distance farther from
-    zero than its error bound cannot be exactly zero.
+    the plane (adjacent triangles share vertices): one finite distance farther
+    from zero than its finite error bound (including the subnormal floor)
+    cannot be exactly zero.
     """
     error_factor = 64.0 * float(np.finfo(np.float64).eps)
     offsets = np.asarray(points, dtype=np.float64) - origin
     scale = np.sum(np.abs(normal * offsets), axis=1)
     normal_uncertainty = np.sum(normal_error * np.abs(offsets), axis=1)
-    bound = error_factor * scale + normal_uncertainty
-    return bool(np.any(np.abs(np.asarray(distances, dtype=np.float64)) > bound))
+    bound = error_factor * scale + normal_uncertainty + _SUBNORMAL_FLOOR
+    dist = np.abs(np.asarray(distances, dtype=np.float64))
+    return bool(np.any(np.isfinite(dist) & np.isfinite(bound) & (dist > bound)))
 
 
 def _exact_plane_distances(a, b, c, points) -> List[Fraction]:
